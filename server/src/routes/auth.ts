@@ -8,8 +8,20 @@ import { normalizeEmail } from '../lib/normalize';
 import { isMailEnabled, sendPasswordResetEmail } from '../lib/mailer';
 import { resolveAppBaseUrl } from '../lib/appUrl';
 import { parseDisabledModules } from './userSettings';
+import { get } from 'node:https';
+import { getDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 
 const router = Router();
+
+const getFamilyDisabledModules = async (familyId: string | undefined, fallbackUserId: string | undefined): Promise<string[]> => {
+    const result = familyId
+        ? await query(
+              'SELECT disabled_modules FROM users WHERE family_id = $1 ORDER BY (family_owner_id IS NULL) DESC, created_at ASC LIMIT 1',
+              [familyId]
+          )
+        : await query('SELECT disabled_modules FROM users WHERE id = $1', [fallbackUserId]);
+    return parseDisabledModules(result.rows[0]?.disabled_modules);
+};
 
 router.get('/me', authMiddleware, async (req: AuthRequest, res) => {
     try {
@@ -24,7 +36,7 @@ router.get('/me', authMiddleware, async (req: AuthRequest, res) => {
 
         // disabled_modules is family-wide: always read it from the owner's row.
         const ownerModules = await query('SELECT disabled_modules FROM users WHERE id = $1', [req.userId]);
-        const disabled_modules = parseDisabledModules(ownerModules.rows[0]?.disabled_modules);
+        const disabled_modules = await getFamilyDisabledModules(req.familyId, req.actualUserId);
 
         return res.json({ success: true, data: { user: { ...result.rows[0], disabled_modules } } });
     } catch (error) {
@@ -108,27 +120,38 @@ router.post('/register', async (req, res) => {
 
         // Create user
         const result = await query(
-            'INSERT INTO users (email, password_hash, name, role) VALUES ($1, $2, $3, $4) RETURNING id, email, name, role, currency, language, week_start_day, avatar_url',
+            `WITH new_family AS (INSERT INTO families DEFAULT VALUES RETURNING id)
+             INSERT INTO users (email, password_hash, name, role, family_id)
+             SELECT $1, $2, $3, $4, id FROM new_family
+             RETURNING id, email, name, role, currency, language, week_start_day, avatar_url, family_id`,
             [normalizedEmail, password_hash, cleanedName, cleanedRole]
         );
 
         const user = result.rows[0];
-        let ownerId: string = user.id;
-
+        // was: let ownerId: string = user.id; ... if (invite) { ownerId = invite.owner_id; ...
+        let familyId: string = user.family_id;
         if (invite) {
-            ownerId = invite.owner_id;
-            await query('UPDATE users SET family_owner_id = $1 WHERE id = $2', [invite.owner_id, user.id]);
+            const inviterFamily = await query('SELECT family_id FROM users WHERE id = $1', [invite.owner_id]);
+            familyId = inviterFamily.rows[0].family_id;
+            await query('UPDATE users SET family_owner_id = $1, family_id = $2 WHERE id = $3', [invite.owner_id, familyId, user.id]);
             await query("UPDATE family_invites SET status = 'accepted' WHERE id = $1", [invite.id]);
+            if (invite.role === 'child') {
+                await query(
+                    'INSERT INTO guardianships (guardian_id, child_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+                    [invite.owner_id, user.id]
+                );
+            }
         }
-
-        const token = generateToken(user.id, ownerId);
-        const isOwner = ownerId === user.id;
+        const token = generateToken(user.id, familyId);
+        const isOwner = !user.family_owner_id; // kept only for the response shape; not used for authority
 
         // disabled_modules is family-wide: a brand-new owner has none; an invited
         // member inherits the owner's current setting.
-        let disabled_modules: string[] = [];
+        let disabled_modules: string[] = isOwner
+            ? []
+            : await getFamilyDisabledModules(familyId, user.id);
         if (!isOwner) {
-            const ownerModules = await query('SELECT disabled_modules FROM users WHERE id = $1', [ownerId]);
+            const ownerModules = await query('SELECT disabled_modules FROM users WHERE id = $1', [familyId]);
             disabled_modules = parseDisabledModules(ownerModules.rows[0]?.disabled_modules);
         }
 
@@ -164,15 +187,15 @@ router.post('/login', async (req, res) => {
             return res.status(401).json({ success: false, error: 'Invalid credentials' });
         }
 
-        // Include family ownerId in JWT so all data queries use the correct user scope
-        const ownerId: string = user.family_owner_id ?? user.id;
-        const token = generateToken(user.id, ownerId);
+        // Include family Id in JWT so all data queries use the correct user scope
+        const familyId: string = user.family_id;
+        const token = generateToken(user.id, familyId);
         const isOwner = !user.family_owner_id;
 
         // disabled_modules is family-wide: read it from the owner's row (own row if owner).
         const disabled_modules = isOwner
             ? parseDisabledModules(user.disabled_modules)
-            : parseDisabledModules((await query('SELECT disabled_modules FROM users WHERE id = $1', [ownerId])).rows[0]?.disabled_modules);
+            : await getFamilyDisabledModules(familyId, user.id);
 
         res.json({
             success: true,
@@ -314,13 +337,13 @@ router.post('/refresh', authMiddleware, async (req: AuthRequest, res) => {
         }
 
         const user = result.rows[0];
-        const ownerId: string = user.family_owner_id ?? user.id;
-        const token = generateToken(user.id, ownerId);
+        const familyId: string = user.family_id;
+        const token = generateToken(user.id, familyId);
         const isOwner = !user.family_owner_id;
 
         const disabled_modules = isOwner
             ? parseDisabledModules(user.disabled_modules)
-            : parseDisabledModules((await query('SELECT disabled_modules FROM users WHERE id = $1', [ownerId])).rows[0]?.disabled_modules);
+            : await getFamilyDisabledModules(familyId, user.id);
 
         return res.json({
             success: true,

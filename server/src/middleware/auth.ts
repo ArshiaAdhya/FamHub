@@ -10,6 +10,8 @@ export interface AuthRequest extends Request {
     actualUserId?: string;
     /** True when the logged-in user IS the family owner (or a standalone user) */
     isOwner?: boolean;
+    /** Same value as userId, used explicitly for access control */
+    familyId?: string;
 }
 
 export const authMiddleware = (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -21,18 +23,19 @@ export const authMiddleware = (req: AuthRequest, res: Response, next: NextFuncti
             return res.status(401).json({ success: false, error: 'No token provided' });
         }
 
-        const decoded = jwt.verify(token, getJwtSecret()) as { userId: string; ownerId?: string };
+        const decoded = jwt.verify(token, getJwtSecret()) as { userId: string; familyId?: string };
         req.actualUserId = decoded.userId;
-        req.userId = decoded.ownerId ?? decoded.userId;
-        req.isOwner = !decoded.ownerId || decoded.ownerId === decoded.userId;
+        req.userId = decoded.familyId ?? decoded.userId;
+        req.familyId = decoded.familyId;
+        req.isOwner = !decoded.familyId || decoded.familyId === decoded.userId;
         next();
     } catch (error) {
         return res.status(401).json({ success: false, error: 'Invalid token' });
     }
 };
 
-export const generateToken = (userId: string, ownerId?: string): string => {
-    return jwt.sign({ userId, ownerId: ownerId ?? userId }, getJwtSecret(), { expiresIn: '7d' });
+export const generateToken = (userId: string, familyId?: string): string => {
+    return jwt.sign({ userId, familyId: familyId ?? userId }, getJwtSecret(), { expiresIn: '7d' });
 };
 
 /**
@@ -45,9 +48,8 @@ export const isParentAccount = async (actualUserId: string | undefined): Promise
         'SELECT role, (family_owner_id IS NULL) AS is_owner FROM users WHERE id = $1',
         [actualUserId]
     );
-    const row = result.rows[0] as { role?: string; is_owner?: boolean } | undefined;
+    const row = result.rows[0] as { role?: string;} | undefined;
     if (!row) return false;
-    if (row.is_owner) return true;
     return row.role !== 'child';
 };
 

@@ -214,6 +214,55 @@ export const runMigrations = async () => {
         )`,
         'CREATE INDEX IF NOT EXISTS idx_reward_tx_user_member ON reward_transactions(user_id, member_id)',
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_reward_tx_task_earned ON reward_transactions(task_id) WHERE type = 'earned'",
+        // Migration: families table. Today a "family" is implicitly "an owner's id
+        // plus anyone whose family_owner_id points at it" — that only supports one
+        // head of household. This table makes the family itself a first-class row
+        // so several adults can be equal HoHs of the same family.
+        `CREATE TABLE IF NOT EXISTS families (
+            id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+            name VARCHAR(255),
+            created_at TIMESTAMPTZ DEFAULT NOW()
+        )`,
+        'ALTER TABLE users ADD COLUMN IF NOT EXISTS family_id UUID REFERENCES families(id) ON DELETE RESTRICT',
+        
+        // Backfill: one families row per existing owner-group. Idempotent — only
+        // touches users whose family_id is still NULL.
+        `DO $$
+        DECLARE
+            owner RECORD;
+            new_family_id UUID;
+        BEGIN
+            FOR owner IN SELECT id FROM users WHERE family_owner_id IS NULL AND family_id IS NULL LOOP
+                INSERT INTO families (id) VALUES (uuid_generate_v4()) RETURNING id INTO new_family_id;
+                UPDATE users SET family_id = new_family_id WHERE id = owner.id;
+                UPDATE users SET family_id = new_family_id WHERE family_owner_id = owner.id;
+            END LOOP;
+        END $$`,
+        
+        // Migration: guardianships (many-to-many).
+        `CREATE TABLE IF NOT EXISTS guardianships (
+            id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+            guardian_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            child_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TIMESTAMPTZ DEFAULT NOW(),
+            UNIQUE (guardian_id, child_id)
+        )`,
+        'CREATE INDEX IF NOT EXISTS idx_guardianships_guardian ON guardianships(guardian_id)',
+        'CREATE INDEX IF NOT EXISTS idx_guardianships_child ON guardianships(child_id)',
+        
+        `INSERT INTO guardianships (guardian_id, child_id)
+         SELECT u.family_owner_id, u.id FROM users u
+         WHERE u.role = 'child' AND u.family_owner_id IS NOT NULL
+         ON CONFLICT (guardian_id, child_id) DO NOTHING`,
+         'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS family_id UUID REFERENCES families(id)',
+         'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES users(id)',
+         'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS hidden_from UUID[] NOT NULL DEFAULT \'{}\'',
+         // Backfill: old user_id already meant "family scope" — map it through the
+         // new family_id. created_by is unknowable for pre-existing rows, so
+         // attribute them to the family's original owner (harmless: hidden_from
+         // starts empty, so nothing becomes invisible because of this default).
+         `UPDATE tasks t SET family_id = u.family_id, created_by = COALESCE(t.created_by, u.id)
+          FROM users u WHERE u.id = t.user_id AND t.family_id IS NULL`,
     ];
 
     for (const statement of migrations) {

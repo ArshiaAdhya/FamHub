@@ -3,6 +3,7 @@ import { query } from '../db';
 import { authMiddleware, isParentAccount, AuthRequest } from '../middleware/auth';
 import { toNullIfEmpty } from '../lib/normalize';
 import { awardTaskPoints, checkRewardFields, parsePoints, revokeTaskPoints } from '../lib/rewards';
+import { visibilitySql, sanitizeHiddenFrom } from '../lib/visibility';
 
 const router = Router();
 router.use(authMiddleware);
@@ -10,8 +11,8 @@ router.use(authMiddleware);
 router.get('/', async (req: AuthRequest, res) => {
     try {
         const result = await query(
-            'SELECT * FROM tasks WHERE user_id = $1 ORDER BY due_date ASC NULLS LAST, created_at DESC',
-            [req.userId]
+            `SELECT * FROM tasks WHERE ${visibilitySql('tasks', 1, 2)} ORDER BY due_date ASC NULLS LAST, created_at DESC`,
+            [req.familyId, req.actualUserId]
         );
         res.json({ success: true, data: result.rows });
     } catch (error) {
@@ -38,12 +39,18 @@ router.post('/', async (req: AuthRequest, res) => {
         if (rewardError) {
             return res.status(400).json({ success: false, error: rewardError });
         }
+        const cleanedHiddenFrom = Array.isArray(req.body.hidden_from)
+          ? await sanitizeHiddenFrom(query, req.actualUserId!, req.body.hidden_from)
+          : [];
 
         const result = await query(
-            `INSERT INTO tasks (user_id, title, description, due_date, frequency, priority, points, assigned_to)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+            `INSERT INTO tasks (user_id, family_id, created_by, hidden_from, title, description, due_date, frequency, priority, points, assigned_to)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
             [
-                req.userId,
+                req.actualUserId,
+                req.familyId,
+                req.actualUserId,
+                cleanedHiddenFrom,
                 cleanedTitle,
                 toNullIfEmpty(description),
                 toNullIfEmpty(due_date),
@@ -66,11 +73,43 @@ router.put('/:id', async (req: AuthRequest, res) => {
         const { id } = req.params;
         const { title, description, is_completed, due_date, frequency, priority, points, assigned_to } = req.body;
 
-        const existingResult = await query('SELECT * FROM tasks WHERE id = $1 AND user_id = $2', [id, req.userId]);
+        const existingResult = await query(
+            `SELECT * FROM tasks WHERE id = $1 AND ${visibilitySql('tasks', 2, 3)}`,
+            [id, req.familyId, req.actualUserId]
+        );
         if (existingResult.rows.length === 0) {
             return res.status(404).json({ success: false, error: 'Task not found' });
         }
         const existing = existingResult.rows[0];
+
+        const isCreator = existing.created_by === req.actualUserId;
+        const isGuardian =
+            !isCreator &&
+            existing.created_by != null &&
+            (
+                await query(
+                    'SELECT 1 FROM guardianships WHERE guardian_id = $1 AND child_id = $2',
+                    [req.actualUserId, existing.created_by]
+                )
+            ).rows.length > 0;
+        const canManage = isCreator || isGuardian;
+
+        const isCompletionOnly =
+                    is_completed !== undefined &&
+                    title === undefined &&
+                    description === undefined &&
+                    due_date === undefined &&
+                    frequency === undefined &&
+                    priority === undefined &&
+                    points === undefined &&
+                    assigned_to === undefined &&
+          req.body.hidden_from === undefined;
+
+        const isChildCompletingTask = isCompletionOnly && !(await isParentAccount(req.actualUserId));
+
+        if (!canManage && !isChildCompletingTask) {
+            return res.status(403).json({ success: false, error: 'Only the creator or their guardian can edit this task' });
+        }
 
         const updates: string[] = [];
         const values: any[] = [];
@@ -105,6 +144,13 @@ router.put('/:id', async (req: AuthRequest, res) => {
             pushUpdate('assigned_to', newAssignee);
         }
 
+        if (req.body.hidden_from !== undefined) {
+            if (!isCreator) {
+                return res.status(403).json({ success: false, error: 'Only the creator can change who sees this' });
+            }
+            pushUpdate('hidden_from', await sanitizeHiddenFrom(query, existing.created_by, req.body.hidden_from));
+        }
+
         let justCompleted = false;
         let justReopened = false;
         if (is_completed !== undefined) {
@@ -134,8 +180,8 @@ router.put('/:id', async (req: AuthRequest, res) => {
         }
 
         const result = await query(
-            `UPDATE tasks SET ${updates.join(', ')} WHERE id = $${values.length + 1} AND user_id = $${values.length + 2} RETURNING *`,
-            [...values, id, req.userId]
+            `UPDATE tasks SET ${updates.join(', ')} WHERE id = $${values.length + 1} AND family_id = $${values.length + 2} RETURNING *`,
+            [...values, id, req.familyId]
         );
 
         const updated = result.rows[0];
@@ -152,8 +198,17 @@ router.put('/:id', async (req: AuthRequest, res) => {
 router.delete('/:id', async (req: AuthRequest, res) => {
     try {
         const { id } = req.params;
-        const result = await query('DELETE FROM tasks WHERE id = $1 AND user_id = $2 RETURNING id', [id, req.userId]);
-
+        const result = await query(
+                    `DELETE FROM tasks
+                     WHERE id = $1
+                       AND family_id = $2
+                       AND (
+                           created_by = $3
+                           OR created_by IN (SELECT child_id FROM guardianships WHERE guardian_id = $3)
+                       )
+                     RETURNING id`,
+                    [id, req.familyId, req.actualUserId]
+                    );
         if (result.rows.length === 0) {
             return res.status(404).json({ success: false, error: 'Task not found' });
         }
@@ -175,8 +230,8 @@ router.get('/statistics', async (req: AuthRequest, res) => {
          COUNT(*) FILTER (WHERE priority = 'High') as high_priority,
          COUNT(*) FILTER (WHERE priority = 'Medium') as medium_priority,
          COUNT(*) FILTER (WHERE priority = 'Low') as low_priority
-       FROM tasks WHERE user_id = $1`,
-            [req.userId]
+       FROM tasks WHERE ${visibilitySql('tasks', 1, 2)}`,
+            [req.familyId, req.actualUserId]
         );
 
         const stats = result.rows[0];

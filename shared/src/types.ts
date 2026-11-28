@@ -52,7 +52,8 @@ export type UpdateFamilyMemberInput = Partial<CreateFamilyMemberInput>;
 
 export interface Task {
   id: string;
-  user_id: string;
+  user_id: string | null;
+  family_id: string | null;
   title: string;
   description: string | null;
   is_completed: boolean;
@@ -65,6 +66,8 @@ export interface Task {
   pending_approval: boolean;
   created_at: string;
   updated_at: string;
+  created_by: string | null;
+  hidden_from: string[];
 }
 
 export interface CreateTaskInput {
@@ -75,6 +78,7 @@ export interface CreateTaskInput {
   priority?: string;
   points?: number;
   assigned_to?: string | null;
+  hidden_from?: string[];
 }
 
 export interface UpdateTaskInput {
@@ -86,6 +90,7 @@ export interface UpdateTaskInput {
   priority?: string;
   points?: number;
   assigned_to?: string | null;
+  hidden_from?: string[];
 }
 
 export interface TaskStatistics {
@@ -229,4 +234,9 @@ export interface RewardTransaction {
   type: RewardTransactionType;
   note: string | null;
   created_at: string;
+}
+
+export interface Guardianship {
+  guardian_id: string;
+  child_id: string;
 }
