@@ -5,9 +5,14 @@ import { Card } from '../components/ui/Card'
 import { Dialog } from '../components/ui/Dialog'
 import { Input } from '../components/ui/Input'
 import { useNotes } from '../hooks/useNotes'
+import { useAuth } from '../contexts/AuthContext'
+import { useFamilyAccounts } from '../hooks/useFamilyAccounts'
+import { HideFromPicker } from '../components/common/HideFromPicker'
 
 export function NotesPage() {
   const { notes, loading, error, createNote, updateNote, deleteNote } = useNotes()
+  const { user } = useAuth()
+  const { accounts } = useFamilyAccounts()
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Note | null>(null)
   const [title, setTitle] = useState('')
@@ -15,6 +20,7 @@ export function NotesPage() {
   const [isPrivate, setIsPrivate] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [hiddenFrom, setHiddenFrom] = useState<string[]>([])
 
   function openNew() {
     setEditing(null)
@@ -23,6 +29,7 @@ export function NotesPage() {
     setIsPrivate(false)
     setFormError(null)
     setOpen(true)
+    setHiddenFrom([])
   }
 
   function openEdit(note: Note) {
@@ -32,6 +39,7 @@ export function NotesPage() {
     setIsPrivate(note.is_private)
     setFormError(null)
     setOpen(true)
+    setHiddenFrom(note.hidden_from)
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -41,7 +49,7 @@ export function NotesPage() {
     setSubmitting(true)
     setFormError(null)
     try {
-      const input = { title: title.trim(), content, is_private: isPrivate }
+      const input = { title: title.trim(), content, is_private: isPrivate, hidden_from: isPrivate ? [] : hiddenFrom }
       if (editing) {
         await updateNote(editing.id, input)
       } else {
@@ -118,6 +126,16 @@ export function NotesPage() {
             <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} />
             Private (only I can see this)
           </label>
+
+          {!isPrivate && (
+            <HideFromPicker
+              accounts={accounts}
+              selected={hiddenFrom}
+              onChange={setHiddenFrom}
+              lockedIds={user?.guardian_ids ?? []}
+              currentUserId={user?.id}
+            />
+          )}
 
           {formError && <p className="text-sm text-danger">{formError}</p>}
 

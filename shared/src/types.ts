@@ -208,12 +208,14 @@ export interface Note {
   is_mine: boolean;
   created_at: string;
   updated_at: string;
+  hidden_from: string[];
 }
 
 export interface NoteInput {
   title: string;
   content: string;
   is_private: boolean;
+  hidden_from?: string[];
 }
 
 export type RewardTransactionType = 'earned' | 'redeemed' | 'adjusted';

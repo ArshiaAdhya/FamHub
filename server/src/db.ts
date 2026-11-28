@@ -291,6 +291,10 @@ export const runMigrations = async () => {
                   ALTER TABLE meal_plans ADD CONSTRAINT meal_plans_family_date_meal_type_key UNIQUE (family_id, date, meal_type);
               END IF;
           END $$`,
+
+          'ALTER TABLE notes ADD COLUMN IF NOT EXISTS family_id UUID REFERENCES families(id)',
+          'ALTER TABLE notes ADD COLUMN IF NOT EXISTS hidden_from UUID[] NOT NULL DEFAULT \'{}\'',
+          `UPDATE notes t SET family_id = u.family_id FROM users u WHERE u.id = t.user_id AND t.family_id IS NULL`,
     ];
 
     for (const statement of migrations) {
