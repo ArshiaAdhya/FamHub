@@ -124,6 +124,7 @@ export interface ShoppingItem {
   notes: string | null;
   checked: boolean;
   created_at: string;
+  hidden_from: string[];
 }
 
 export interface Appointment {

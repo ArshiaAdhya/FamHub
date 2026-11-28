@@ -263,6 +263,13 @@ export const runMigrations = async () => {
          // starts empty, so nothing becomes invisible because of this default).
          `UPDATE tasks t SET family_id = u.family_id, created_by = COALESCE(t.created_by, u.id)
           FROM users u WHERE u.id = t.user_id AND t.family_id IS NULL`,
+
+         // Migrations for shopping table
+         'ALTER TABLE shopping_items ADD COLUMN IF NOT EXISTS family_id UUID REFERENCES families(id)',
+         'ALTER TABLE shopping_items ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES users(id)',
+         'ALTER TABLE shopping_items ADD COLUMN IF NOT EXISTS hidden_from UUID[] NOT NULL DEFAULT \'{}\'',
+         `UPDATE shopping_items t SET family_id = u.family_id, created_by = COALESCE(t.created_by, u.id)
+         FROM users u WHERE u.id = t.user_id AND t.family_id IS NULL`,
     ];
 
     for (const statement of migrations) {
