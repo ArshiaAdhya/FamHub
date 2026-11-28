@@ -17,6 +17,9 @@ import { Button } from '../components/ui/Button'
 import { Dialog } from '../components/ui/Dialog'
 import { Input } from '../components/ui/Input'
 import { useAppointments } from '../hooks/useAppointments'
+import { useAuth } from '../contexts/AuthContext'
+import { useFamilyAccounts } from '../hooks/useFamilyAccounts'
+import { HideFromPicker } from '../components/common/HideFromPicker'
 
 const emptyForm = {
   title: '',
@@ -35,6 +38,9 @@ export function CalendarPage() {
   const [month, setMonth] = useState(() => new Date())
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(emptyForm)
+  const { user } = useAuth()
+  const { accounts } = useFamilyAccounts()
+  const [hiddenFrom, setHiddenFrom] = useState<string[]>([])
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -68,9 +74,11 @@ export function CalendarPage() {
         end_time: new Date(form.end_time).toISOString(),
         color: form.color,
         reminder_minutes: form.reminder_minutes === '' ? null : Number(form.reminder_minutes),
+        hidden_from: hiddenFrom,
       })
       setForm(emptyForm)
       setOpen(false)
+      setHiddenFrom([])
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not create appointment')
     } finally {
@@ -201,6 +209,14 @@ export function CalendarPage() {
               onChange={(e) => setForm({ ...form, color: e.target.value })}
             />
           </div>
+
+          <HideFromPicker
+            accounts={accounts}
+            selected={hiddenFrom}
+            onChange={setHiddenFrom}
+            lockedIds={user?.guardian_ids ?? []}
+            currentUserId={user?.id}
+          />
 
           {formError && <p className="text-sm text-danger">{formError}</p>}
 

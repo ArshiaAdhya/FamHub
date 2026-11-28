@@ -124,6 +124,7 @@ export interface ShoppingItem {
   notes: string | null;
   checked: boolean;
   created_at: string;
+  created_by: string | null;
   hidden_from: string[];
 }
 
@@ -137,6 +138,8 @@ export interface Appointment {
   member_id: string | null;
   color: string;
   reminder_minutes: (typeof REMINDER_OPTIONS)[number] | null;
+  created_by: string | null;
+  hidden_from: string[];
 }
 
 

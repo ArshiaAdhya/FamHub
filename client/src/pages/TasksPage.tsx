@@ -58,7 +58,7 @@ export function TasksPage() {
       setPoints('')
       setAssignedTo('')
       setOpen(false)
-      setHiddenFrom(hiddenFrom)
+      setHiddenFrom([])
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not create task')
     } finally {
