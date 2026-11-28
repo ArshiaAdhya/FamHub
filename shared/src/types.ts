@@ -13,12 +13,21 @@ export interface User {
   week_start_day: number | null;
   avatar_url: string | null;
   disabled_modules: string[];
+  guardian_ids: string[];
 }
 
 export interface Family {
   id: string;
   name: string;
   createdAt: string;
+}
+export interface FamilyAccount {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  is_owner: boolean;
+  guardian_ids: string[];
 }
 export interface FamilyMember {
   id: string;

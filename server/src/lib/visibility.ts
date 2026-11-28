@@ -3,12 +3,17 @@
  * hideable, family-scoped table (tasks, shopping_items, appointments,
  * meal_plans). $<fam> = family id, $<actor> = req.actualUserId.
  */
-export const visibilitySql = (table: string, famParam: number, actorParam: number) => `
+export const visibilitySql = (
+    table: string,
+    famParam: number,
+    actorParam: number,
+    creatorColumn: string = 'created_by'
+) => `
     ${table}.family_id = $${famParam}
     AND (
-        ${table}.created_by = $${actorParam}
+        ${table}.${creatorColumn} = $${actorParam}
         OR NOT ($${actorParam} = ANY(${table}.hidden_from))
-        OR ${table}.created_by IN (SELECT child_id FROM guardianships WHERE guardian_id = $${actorParam})
+        OR ${table}.${creatorColumn} IN (SELECT child_id FROM guardianships WHERE guardian_id = $${actorParam})
     )
 `;
 

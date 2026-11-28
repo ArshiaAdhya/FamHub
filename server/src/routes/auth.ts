@@ -10,6 +10,7 @@ import { resolveAppBaseUrl } from '../lib/appUrl';
 import { parseDisabledModules } from './userSettings';
 import { get } from 'node:https';
 import { getDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
+import { getGuardianIds } from '../lib/guardianship';
 
 const router = Router();
 
@@ -37,8 +38,8 @@ router.get('/me', authMiddleware, async (req: AuthRequest, res) => {
         // disabled_modules is family-wide: always read it from the owner's row.
         const ownerModules = await query('SELECT disabled_modules FROM users WHERE id = $1', [req.userId]);
         const disabled_modules = await getFamilyDisabledModules(req.familyId, req.actualUserId);
-
-        return res.json({ success: true, data: { user: { ...result.rows[0], disabled_modules } } });
+        const guardian_ids = await getGuardianIds(req.actualUserId!);
+        return res.json({ success: true, data: { user: { ...result.rows[0], disabled_modules, guardian_ids } } });
     } catch (error) {
         console.error('Get current user error:', error);
         return res.status(500).json({ success: false, error: 'Internal server error' });
@@ -155,7 +156,9 @@ router.post('/register', async (req, res) => {
             disabled_modules = parseDisabledModules(ownerModules.rows[0]?.disabled_modules);
         }
 
-        res.json({ success: true, data: { user: { ...user, is_owner: isOwner, role: user.role, currency: user.currency || 'INR', disabled_modules }, token } });
+        const guardian_ids = await getGuardianIds(user.id);
+
+        res.json({ success: true, data: { user: { ...user, is_owner: isOwner, role: user.role, currency: user.currency || 'INR', disabled_modules, guardian_ids }, token } });
     } catch (error) {
         console.error('Register error:', error);
         res.status(500).json({ success: false, error: 'Internal server error' });
@@ -196,11 +199,11 @@ router.post('/login', async (req, res) => {
         const disabled_modules = isOwner
             ? parseDisabledModules(user.disabled_modules)
             : await getFamilyDisabledModules(familyId, user.id);
-
+        const guardian_ids = await getGuardianIds(user.Id);
         res.json({
             success: true,
             data: {
-                user: { id: user.id, email: user.email, name: user.name, role: user.role, is_owner: isOwner, currency: user.currency || 'INR', language: user.language || 'en', week_start_day: user.week_start_day ?? null, avatar_url: user.avatar_url ?? null, disabled_modules },
+                user: { id: user.id, email: user.email, name: user.name, role: user.role, is_owner: isOwner, currency: user.currency || 'INR', language: user.language || 'en', week_start_day: user.week_start_day ?? null, avatar_url: user.avatar_url ?? null, disabled_modules, guardian_ids },
                 token
             }
         });
@@ -343,13 +346,15 @@ router.post('/refresh', authMiddleware, async (req: AuthRequest, res) => {
 
         const disabled_modules = isOwner
             ? parseDisabledModules(user.disabled_modules)
-            : await getFamilyDisabledModules(familyId, user.id);
+          : await getFamilyDisabledModules(familyId, user.id);
+
+        const guardian_ids = await getGuardianIds(user.id);
 
         return res.json({
             success: true,
             data: {
                 token,
-                user: { id: user.id, email: user.email, name: user.name, role: user.role, is_owner: isOwner, currency: user.currency || 'INR', language: user.language || 'en', week_start_day: user.week_start_day ?? null, avatar_url: user.avatar_url ?? null, disabled_modules },
+                user: { id: user.id, email: user.email, name: user.name, role: user.role, is_owner: isOwner, currency: user.currency || 'INR', language: user.language || 'en', week_start_day: user.week_start_day ?? null, avatar_url: user.avatar_url ?? null, disabled_modules, guardian_ids },
             },
         });
     } catch (error) {
@@ -435,6 +440,33 @@ router.put('/profile', authMiddleware, async (req: AuthRequest, res) => {
     } catch (error) {
         console.error('Update profile error:', error);
         return res.status(500).json({ success: false, error: 'Internal server error' });
+    }
+});
+
+// Accounts in the caller's family, for "hide from" pickers. Each account's
+// guardian_ids lets the client lock those accounts out of its own picker when
+// the current user is the one creating/editing an item.
+router.get('/family-accounts', authMiddleware, async (req: AuthRequest, res) => {
+    try {
+        const result = await query(
+            `SELECT id, name, email, role, (family_owner_id IS NULL) AS is_owner
+             FROM users WHERE family_id = $1 ORDER BY name ASC`,
+            [req.familyId]
+        );
+        const accounts = await Promise.all(
+            result.rows.map(async (row: any) => ({
+                id: row.id,
+                name: row.name,
+                email: row.email,
+                role: row.role,
+                is_owner: row.is_owner,
+                guardian_ids: await getGuardianIds(row.id),
+            }))
+        );
+        res.json({ success: true, data: { accounts } });
+    } catch (error) {
+        console.error('Get family accounts error:', error);
+        res.status(500).json({ success: false, error: 'Internal server error' });
     }
 });
 
