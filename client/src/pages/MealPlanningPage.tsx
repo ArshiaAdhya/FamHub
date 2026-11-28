@@ -5,8 +5,14 @@ import { Button } from '../components/ui/Button'
 import { Dialog } from '../components/ui/Dialog'
 import { Input } from '../components/ui/Input'
 import { useMealPlans } from '../hooks/useMealPlans'
+import { useAuth } from '../contexts/AuthContext'
+import { useFamilyAccounts } from '../hooks/useFamilyAccounts'
+import { HideFromPicker } from '../components/common/HideFromPicker'
 
 export function MealPlanningPage() {
+  const { user } = useAuth()
+  const { accounts } = useFamilyAccounts()
+  const [hiddenFrom, setHiddenFrom] = useState<string[]>([])
   const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date(), { weekStartsOn: 1 }))
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart])
 
@@ -20,6 +26,7 @@ export function MealPlanningPage() {
   const [notes, setNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const canHide = !editing?.plan || editing.plan.created_by === user?.id
 
   function planFor(date: string, mealType: string) {
     return plans.find((p) => p.date === date && p.meal_type === mealType)
@@ -30,6 +37,7 @@ export function MealPlanningPage() {
     setEditing({ date, meal_type: mealType, plan: existing })
     setCustomMeal(existing?.custom_meal ?? '')
     setNotes(existing?.notes ?? '')
+    setHiddenFrom(existing?.hidden_from ?? [])
     setFormError(null)
   }
 
@@ -45,6 +53,7 @@ export function MealPlanningPage() {
         meal_type: editing.meal_type as (typeof MEAL_TYPES)[number],
         custom_meal: customMeal.trim() || undefined,
         notes: notes.trim() || undefined,
+        hidden_from: canHide ? hiddenFrom : undefined,
       })
       setEditing(null)
     } catch (err) {
@@ -127,6 +136,16 @@ export function MealPlanningPage() {
             <Input label="Meal" value={customMeal} onChange={(e) => setCustomMeal(e.target.value)} placeholder="Pasta night" />
             <Input label="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
 
+            {canHide && (
+              <HideFromPicker
+                accounts={accounts}
+                selected={hiddenFrom}
+                onChange={setHiddenFrom}
+                lockedIds={user?.guardian_ids ?? []}
+                currentUserId={user?.id}
+              />
+            )}
+            
             {formError && <p className="text-sm text-danger">{formError}</p>}
 
             <div className="flex justify-end gap-2">

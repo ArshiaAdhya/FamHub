@@ -276,6 +276,21 @@ export const runMigrations = async () => {
          'ALTER TABLE appointments ADD COLUMN IF NOT EXISTS hidden_from UUID[] NOT NULL DEFAULT \'{}\'',
          `UPDATE appointments t SET family_id = u.family_id, created_by = COALESCE(t.created_by, u.id)
           FROM users u WHERE u.id = t.user_id AND t.family_id IS NULL`,
+
+          'ALTER TABLE meal_plans ADD COLUMN IF NOT EXISTS family_id UUID REFERENCES families(id)',
+          'ALTER TABLE meal_plans ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES users(id)',
+          'ALTER TABLE meal_plans ADD COLUMN IF NOT EXISTS hidden_from UUID[] NOT NULL DEFAULT \'{}\'',
+          `UPDATE meal_plans t SET family_id = u.family_id, created_by = COALESCE(t.created_by, u.id)
+            FROM users u WHERE u.id = t.user_id AND t.family_id IS NULL`,
+          // The weekly plan has one entry per family per slot, not one per member.
+          'ALTER TABLE meal_plans DROP CONSTRAINT IF EXISTS meal_plans_user_id_date_meal_type_key',
+          `DO $$ BEGIN
+              IF NOT EXISTS (
+                  SELECT 1 FROM pg_constraint WHERE conname = 'meal_plans_family_date_meal_type_key'
+              ) THEN
+                  ALTER TABLE meal_plans ADD CONSTRAINT meal_plans_family_date_meal_type_key UNIQUE (family_id, date, meal_type);
+              END IF;
+          END $$`,
     ];
 
     for (const statement of migrations) {

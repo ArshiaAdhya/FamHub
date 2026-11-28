@@ -150,6 +150,8 @@ export interface MealPlan {
   custom_meal: string | null;
   notes: string | null;
   created_at: string;
+  created_by: string | null;
+  hidden_from: string[];
 }
 
 export interface CreateMealPlanInput {
@@ -157,6 +159,7 @@ export interface CreateMealPlanInput {
   meal_type: (typeof MEAL_TYPES)[number];
   custom_meal?: string;
   notes?: string;
+  hidden_from?: string[];
 }
 
 export type UpdateMealPlanInput = Partial<CreateMealPlanInput>;
