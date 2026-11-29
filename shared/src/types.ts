@@ -13,12 +13,21 @@ export interface User {
   week_start_day: number | null;
   avatar_url: string | null;
   disabled_modules: string[];
+  guardian_ids: string[];
 }
 
 export interface Family {
   id: string;
   name: string;
   createdAt: string;
+}
+export interface FamilyAccount {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  is_owner: boolean;
+  guardian_ids: string[];
 }
 export interface FamilyMember {
   id: string;
@@ -52,7 +61,8 @@ export type UpdateFamilyMemberInput = Partial<CreateFamilyMemberInput>;
 
 export interface Task {
   id: string;
-  user_id: string;
+  user_id: string | null;
+  family_id: string | null;
   title: string;
   description: string | null;
   is_completed: boolean;
@@ -65,6 +75,8 @@ export interface Task {
   pending_approval: boolean;
   created_at: string;
   updated_at: string;
+  created_by: string | null;
+  hidden_from: string[];
 }
 
 export interface CreateTaskInput {
@@ -75,6 +87,7 @@ export interface CreateTaskInput {
   priority?: string;
   points?: number;
   assigned_to?: string | null;
+  hidden_from?: string[];
 }
 
 export interface UpdateTaskInput {
@@ -86,6 +99,7 @@ export interface UpdateTaskInput {
   priority?: string;
   points?: number;
   assigned_to?: string | null;
+  hidden_from?: string[];
 }
 
 export interface TaskStatistics {
@@ -110,6 +124,8 @@ export interface ShoppingItem {
   notes: string | null;
   checked: boolean;
   created_at: string;
+  created_by: string | null;
+  hidden_from: string[];
 }
 
 export interface Appointment {
@@ -122,6 +138,8 @@ export interface Appointment {
   member_id: string | null;
   color: string;
   reminder_minutes: (typeof REMINDER_OPTIONS)[number] | null;
+  created_by: string | null;
+  hidden_from: string[];
 }
 
 
@@ -132,6 +150,8 @@ export interface MealPlan {
   custom_meal: string | null;
   notes: string | null;
   created_at: string;
+  created_by: string | null;
+  hidden_from: string[];
 }
 
 export interface CreateMealPlanInput {
@@ -139,6 +159,7 @@ export interface CreateMealPlanInput {
   meal_type: (typeof MEAL_TYPES)[number];
   custom_meal?: string;
   notes?: string;
+  hidden_from?: string[];
 }
 
 export type UpdateMealPlanInput = Partial<CreateMealPlanInput>;
@@ -187,12 +208,14 @@ export interface Note {
   is_mine: boolean;
   created_at: string;
   updated_at: string;
+  hidden_from: string[];
 }
 
 export interface NoteInput {
   title: string;
   content: string;
   is_private: boolean;
+  hidden_from?: string[];
 }
 
 export type RewardTransactionType = 'earned' | 'redeemed' | 'adjusted';
@@ -229,4 +252,9 @@ export interface RewardTransaction {
   type: RewardTransactionType;
   note: string | null;
   created_at: string;
+}
+
+export interface Guardianship {
+  guardian_id: string;
+  child_id: string;
 }

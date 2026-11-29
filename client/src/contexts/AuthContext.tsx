@@ -19,6 +19,7 @@ interface User {
     week_start_day?: number | null;
     /** Family-wide list of optional modules the family has hidden. */
     disabled_modules?: string[];
+    guardian_ids?: string[];
 }
 
 interface AuthContextType {

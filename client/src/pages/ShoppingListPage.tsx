@@ -4,6 +4,9 @@ import { Card } from '../components/ui/Card'
 import { Dialog } from '../components/ui/Dialog'
 import { Input } from '../components/ui/Input'
 import { useShoppingList } from '../hooks/useShoppingList'
+import { useAuth } from '../contexts/AuthContext'
+import { useFamilyAccounts } from '../hooks/useFamilyAccounts'
+import { HideFromPicker } from '../components/common/HideFromPicker'
 import { SHOPPING_CATEGORIES, type ShoppingItem } from '@famhub/shared'
 
 const emptyForm = {
@@ -27,6 +30,9 @@ function describeItem(item: ShoppingItem) {
 
 export function ShoppingListPage() {
   const { items, loading, addItem, toggleItem, removeItem, clearChecked } = useShoppingList()
+  const { user } = useAuth()
+  const { accounts } = useFamilyAccounts()
+  const [hiddenFrom, setHiddenFrom] = useState<string[]>([])
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(emptyForm)
   const [submitting, setSubmitting] = useState(false)
@@ -46,9 +52,11 @@ export function ShoppingListPage() {
         unit: form.unit.trim() || null,
         price: form.price === '' ? null : Number(form.price),
         category: form.category,
+        hidden_from: hiddenFrom,
       })
       setForm(emptyForm)
       setOpen(false)
+      setHiddenFrom([]);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not add item')
     } finally {
@@ -161,7 +169,13 @@ export function ShoppingListPage() {
               ))}
             </select>
           </label>
-
+          <HideFromPicker
+            accounts={accounts}
+            selected={hiddenFrom}
+            onChange={setHiddenFrom}
+            lockedIds={user?.guardian_ids ?? []}
+            currentUserId={user?.id}
+          />
           {formError && <p className="text-sm text-danger">{formError}</p>}
 
           <div className="flex justify-end gap-2">

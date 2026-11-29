@@ -5,12 +5,18 @@ import { Dialog } from '../components/ui/Dialog'
 import { Input } from '../components/ui/Input'
 import { useFamily } from '../hooks/useFamily'
 import { useTasks } from '../hooks/useTasks'
+import { useAuth } from '../contexts/AuthContext'
+import { useFamilyAccounts } from '../hooks/useFamilyAccounts'
+import { HideFromPicker } from '@/components/common/HideFromPicker'
 
 const PRIORITIES = ['High', 'Medium', 'Low']
 
 export function TasksPage() {
   const { tasks, loading, error, createTask, toggleComplete, deleteTask } = useTasks()
   const { members } = useFamily()
+  const { user } = useAuth()
+  const { accounts } = useFamilyAccounts()
+  const [hiddenFrom, setHiddenFrom] = useState<string[]>([])
   const [open, setOpen] = useState(false)
   const [title, setTitle] = useState('')
   const [priority, setPriority] = useState('')
@@ -45,12 +51,14 @@ export function TasksPage() {
         priority: priority || undefined,
         points: pointValue,
         assigned_to: assignedTo || null,
+        hidden_from: hiddenFrom,
       })
       setTitle('')
       setPriority('')
       setPoints('')
       setAssignedTo('')
       setOpen(false)
+      setHiddenFrom([])
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not create task')
     } finally {
@@ -166,7 +174,13 @@ export function TasksPage() {
               ))}
             </select>
           </label>
-
+          <HideFromPicker
+            accounts={accounts}
+            selected={hiddenFrom}
+            onChange={setHiddenFrom}
+            lockedIds={user?.guardian_ids ?? []}
+            currentUserId={user?.id}
+          />
           {formError && <p className="text-sm text-danger">{formError}</p>}
 
           <div className="flex justify-end gap-2">
