@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Navigate, useLocation } from 'react-router'
+import { Navigate, useLocation, useSearchParams } from 'react-router'
 import { Button } from '../components/ui/Button'
 import { Card, CardTitle } from '../components/ui/Card'
 import { Input } from '../components/ui/Input'
@@ -12,7 +12,9 @@ export function LoginPage() {
   const location = useLocation()
   const from = (location.state as { from?: string } | null)?.from ?? '/'
 
-  const [mode, setMode] = useState<Mode>('login')
+  const [searchParams] = useSearchParams()
+  const inviteToken = searchParams.get('invite') ?? undefined
+  const [mode, setMode] = useState<Mode>(inviteToken ? 'register' : 'login')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -32,7 +34,7 @@ export function LoginPage() {
       if (mode === 'login') {
         await login(email, password)
       } else {
-        await register(email, password, name)
+        await register(email, password, name, inviteToken)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
@@ -80,7 +82,7 @@ export function LoginPage() {
           </Button>
         </form>
 
-        <button
+        {!inviteToken && <button
           type="button"
           onClick={() => {
             setMode(mode === 'login' ? 'register' : 'login')
@@ -89,7 +91,7 @@ export function LoginPage() {
           className="mt-4 text-sm underline"
         >
           {mode === 'login' ? 'No account yet? Register' : 'Already have an account? Log in'}
-        </button>
+        </button>}
       </Card>
     </div>
   )

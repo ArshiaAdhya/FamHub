@@ -7,7 +7,7 @@ export interface User {
   email: string;
   name: string;
   role: UserRole;
-  is_owner: boolean;
+  profile_id: string | null;
   currency: string;
   language: string;
   week_start_day: number | null;
@@ -26,9 +26,14 @@ export interface FamilyAccount {
   name: string;
   email: string;
   role: UserRole;
-  is_owner: boolean;
+  profile_id: string | null;
   guardian_ids: string[];
 }
+export interface MemberInviteLink {
+  link: string;
+  expires_at: string;
+}
+
 export interface FamilyMember {
   id: string;
   name: string;
@@ -42,6 +47,8 @@ export interface FamilyMember {
   notes: string | null;
   avatar_url: string | null;
   created_at: string;
+  linked_user_id: string | null;
+  has_login: boolean;
   updated_at: string;
 }
 

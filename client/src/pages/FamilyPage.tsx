@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react'
-import type { FamilyMember } from '@famhub/shared'
+import type { FamilyAccount, FamilyMember } from '@famhub/shared'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { Dialog } from '../components/ui/Dialog'
 import { Input } from '../components/ui/Input'
 import { useAuth } from '../contexts/AuthContext'
 import { useFamily } from '../hooks/useFamily'
+import { useFamilyAccounts } from '../hooks/useFamilyAccounts'
 
 const emptyForm = {
   name: '',
@@ -26,9 +27,147 @@ function toList(value: string): string[] {
     .filter(Boolean)
 }
 
+function PersonStatus({
+  member,
+  accounts,
+  canManage,
+  onInvite,
+  onLink,
+}: {
+  member: FamilyMember
+  accounts: FamilyAccount[]
+  canManage: boolean
+  onInvite: (id: string, accountType: 'adult' | 'child') => void
+  onLink: (memberId: string, userId: string) => Promise<void>
+}) {
+  const [selected, setSelected] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  const account = accounts.find((a) => a.id === member.linked_user_id)
+  if (account) {
+    return (
+      <span className="mt-1 inline-block rounded-lg bg-brand/10 px-2 py-0.5 text-xs text-brand">
+        {account.role === 'child' ? 'Child login' : 'Adult login'}
+      </span>
+    )
+  }
+  if (!canManage) return <span className="text-xs text-muted">No login</span>
+
+  async function handleLink() {
+    if (!selected) return
+    setError(null)
+    try {
+      await onLink(member.id, selected)
+      setSelected('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not link account')
+    }
+  }
+
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+      <span className="text-muted">No login</span>
+      <button type="button" onClick={() => onInvite(member.id, 'adult')} className="text-brand hover:underline">
+        Invite as adult
+      </button>
+      <button type="button" onClick={() => onInvite(member.id, 'child')} className="text-brand hover:underline">
+        Invite as child
+      </button>
+      {accounts.length > 0 && (
+        <>
+          <select
+            value={selected}
+            onChange={(e) => setSelected(e.target.value)}
+            aria-label={`Link ${member.name} to an existing account`}
+            className="h-8 rounded-lg border border-line bg-surface px-2 text-xs"
+          >
+            <option value="">Link to an existing account…</option>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>{a.name}</option>
+            ))}
+          </select>
+          <Button size="sm" variant="secondary" onClick={() => void handleLink()} disabled={!selected}>
+            Link
+          </Button>
+        </>
+      )}
+      {error && <span className="text-danger">{error}</span>}
+    </div>
+  )
+}
+
+function GuardianSection({
+  member,
+  accounts,
+  currentUserId,
+  onAdd,
+}: {
+  member: FamilyMember
+  accounts: FamilyAccount[]
+  currentUserId?: string
+  onAdd: (memberId: string, userId: string) => Promise<void>
+}) {
+  const [selected, setSelected] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const childAccount = accounts.find((a) => a.id === member.linked_user_id)
+  if (!childAccount || childAccount.role !== 'child') return null
+
+  const guardianNames = childAccount.guardian_ids
+    .map((id) => accounts.find((a) => a.id === id)?.name)
+    .filter(Boolean)
+    .join(', ')
+
+  const candidates = accounts.filter((a) => a.role !== 'child' && !childAccount.guardian_ids.includes(a.id))
+  const canAdd = childAccount.guardian_ids.length === 0 || childAccount.guardian_ids.includes(currentUserId ?? '')
+
+  async function handleAdd() {
+    if (!selected) return
+    setSaving(true)
+    setError(null)
+    try {
+      await onAdd(member.id, selected)
+      setSelected('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add guardian')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="mt-3 space-y-2 border-t border-line pt-3 text-xs">
+      <p className="text-muted">Guardians: {guardianNames || 'none'}</p>
+
+      {canAdd && candidates.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={selected}
+            onChange={(e) => setSelected(e.target.value)}
+            aria-label={`Add a guardian for ${member.name}`}
+            className="h-8 rounded-lg border border-line bg-surface px-2 text-xs focus-visible:outline-2 focus-visible:outline-brand"
+          >
+            <option value="">Choose an adult…</option>
+            {candidates.map((a) => (
+              <option key={a.id} value={a.id}>{a.name}</option>
+            ))}
+          </select>
+          <Button size="sm" onClick={() => void handleAdd()} disabled={!selected || saving}>
+            {saving ? 'Adding…' : 'Add guardian'}
+          </Button>
+        </div>
+      )}
+
+      {error && <p className="text-danger">{error}</p>}
+    </div>
+  )
+}
+
 export function FamilyPage() {
   const { user } = useAuth()
-  const { members, loading, error, createMember, updateMember, deleteMember } = useFamily()
+  const { members, loading, error, createMember, updateMember, deleteMember, createInvite, inviteNew, linkAccount, addGuardian } = useFamily()
+  const { accounts, refetch: refetchAccounts } = useFamilyAccounts()
   const canManage = user?.role !== 'child'
 
   const [open, setOpen] = useState(false)
@@ -36,7 +175,9 @@ export function FamilyPage() {
   const [form, setForm] = useState(emptyForm)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
-
+  const [inviteLink, setInviteLink] = useState<string | null>(null)
+  const [inviteError, setInviteError] = useState<string | null>(null)
+	
   function openCreate() {
     setEditingId(null)
     setForm(emptyForm)
@@ -94,11 +235,43 @@ export function FamilyPage() {
     }
   }
 
+  async function showInvite(create: () => Promise<{ link: string }>) {
+    setInviteError(null)
+    try {
+      const { link } = await create()
+      setInviteLink(link)
+      try {
+        await navigator.clipboard?.writeText(link)
+      } catch {
+        // Copying is a convenience; the link is shown on screen anyway.
+      }
+    } catch (err) {
+      setInviteLink(null)
+      setInviteError(err instanceof Error ? err.message : 'Could not create invite')
+    }
+  }
+
+  async function handleLink(memberId: string, userId: string) {
+    await linkAccount(memberId, userId)
+    await refetchAccounts()
+  }
+
+  async function handleAddGuardian(memberId: string, userId: string) {
+    await addGuardian(memberId, userId)
+    await refetchAccounts()
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Family</h1>
-        {canManage && <Button onClick={openCreate}>New member</Button>}
+        {canManage && (
+            <div className="flex gap-2">
+            <Button variant="secondary" onClick={() => void showInvite(() => inviteNew('adult'))}>Invite an adult</Button>
+            <Button variant="secondary" onClick={() => void showInvite(() => inviteNew('child'))}>Invite a child</Button>
+            <Button onClick={openCreate}>New member</Button>
+            </div>
+        )}
       </div>
 
       {loading && <p className="text-sm text-muted">Loading family members…</p>}
@@ -110,6 +283,13 @@ export function FamilyPage() {
         </Card>
       )}
 
+      {inviteError && <p className="text-sm text-danger">{inviteError}</p>}
+      {inviteLink && (
+            <Card className="space-y-1 p-4">
+            <p className="text-sm font-medium">Login invitation (valid for 7 days)</p>
+            <p className="break-all text-xs text-muted">{inviteLink}</p>
+            </Card>
+      )}
       <ul className="space-y-2">
         {members.map((member) => (
           <li key={member.id}>
@@ -122,11 +302,23 @@ export function FamilyPage() {
                     aria-hidden
                   />
                   <div>
-                    <p className="font-medium">{member.name}</p>
-                    <p className="text-xs text-muted">
-                      {member.role}
-                      {member.birthdate ? ` · born ${member.birthdate}` : ''}
+                    <p className="flex items-center gap-2 font-medium">
+                    {member.name}
+                    {member.linked_user_id === user?.id && (
+                        <span className="rounded-lg border border-line px-2 py-0.5 text-xs font-normal text-muted">You</span>
+                    )}
                     </p>
+                    <p className="text-xs text-muted">
+                    {member.role}
+                    {member.birthdate ? ` · born ${member.birthdate}` : ''}
+                    </p>
+                    <PersonStatus
+                    member={member}
+                    accounts={accounts}
+                    canManage={canManage}
+                    onInvite={(id, type) => void showInvite(() => createInvite(id, type))}
+                    onLink={handleLink}
+                    />
                   </div>
                 </div>
 
@@ -135,13 +327,15 @@ export function FamilyPage() {
                     <button type="button" onClick={() => openEdit(member)} className="text-muted hover:text-ink">
                       Edit
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void deleteMember(member.id)}
-                      className="text-muted hover:text-danger"
-                    >
-                      Delete
-                    </button>
+                    {!member.has_login && (
+                      <button
+                        type="button"
+                        onClick={() => void deleteMember(member.id)}
+                        className="text-muted hover:text-danger"
+                      >
+                        Delete
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -160,6 +354,16 @@ export function FamilyPage() {
               )}
 
               {member.notes && <p className="mt-2 text-sm">{member.notes}</p>}
+
+              {canManage && (
+                <GuardianSection
+                  member={member}
+                  accounts={accounts}
+                  currentUserId={user?.id}
+                  onAdd={handleAddGuardian}
+                />
+              )}
+					
             </Card>
           </li>
         ))}
