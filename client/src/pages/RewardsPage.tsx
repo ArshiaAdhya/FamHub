@@ -13,7 +13,7 @@ type DialogState = { mode: 'redeem' | 'adjust'; member: RewardMemberSummary } | 
 
 export function RewardsPage() {
   const { user } = useAuth()
-  const isParent = Boolean(user?.is_owner) || user?.role !== 'child'
+  const isParent = user?.role !== 'child'
   const { summary, transactions, loading, error, approve, reject, redeem, adjust } = useRewards()
 
   const [dialog, setDialog] = useState<DialogState>(null)
