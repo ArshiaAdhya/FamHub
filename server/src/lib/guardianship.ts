@@ -17,3 +17,8 @@ export const guardianCount = async (childId: string): Promise<number> => {
     const result = await query('SELECT COUNT(*)::int AS n FROM guardianships WHERE child_id = $1', [childId]);
     return result.rows[0]?.n ?? 0;
 };
+
+export const getWardIds = async (guardianId: string): Promise<string[]> => {
+    const result = await query('SELECT child_id FROM guardianships WHERE guardian_id = $1', [guardianId]);
+    return result.rows.map((r) => r.child_id as string);
+};

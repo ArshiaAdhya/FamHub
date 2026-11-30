@@ -8,19 +8,20 @@ interface ApiEnvelope<T> {
     error?: string;
 }
 
-export function useBudget(month: string) {
+export function useBudget(month: string, ownerId?: string) {
     const [transactions, setTransactions] = useState<BudgetTransaction[]>([]);
     const [summary, setSummary] = useState<BudgetSummary | null>(null);
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<string | null>(null);
+    const ownerQuery = ownerId ? `&owner_id=${ownerId}` : '';
 
     const refetch = useCallback(async () => {
         setLoading(true);
         setError(null);
         try {
             const [tx, sum] = await Promise.all([
-                api.get<ApiEnvelope<BudgetTransaction[]>>(`/api/budget/transactions?month=${month}`),
-                api.get<ApiEnvelope<BudgetSummary>>(`/api/budget/summary?month=${month}`),
+                api.get<ApiEnvelope<BudgetTransaction[]>>(`/api/budget/transactions?month=${month}${ownerQuery}`),
+                api.get<ApiEnvelope<BudgetSummary>>(`/api/budget/summary?month=${month}${ownerQuery}`),
             ]);
             if (tx.success && tx.data && sum.success && sum.data) {
                 setTransactions(tx.data);
@@ -33,7 +34,7 @@ export function useBudget(month: string) {
         } finally {
             setLoading(false);
         }
-    }, [month]);
+    }, [month, ownerQuery]);
 
     useEffect(() => {
         void refetch();

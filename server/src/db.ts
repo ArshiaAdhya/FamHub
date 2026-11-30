@@ -341,7 +341,70 @@ export const runMigrations = async () => {
          'CREATE INDEX IF NOT EXISTS idx_reward_tx_family ON reward_transactions(family_id)',
  
          // Who completed a task.
-         'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_by UUID REFERENCES users(id) ON DELETE SET NULL',
+		'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_by UUID REFERENCES users(id) ON DELETE SET NULL',
+
+  // Budgets are owned by one account. Personal by default.
+        'ALTER TABLE budget_transactions ADD COLUMN IF NOT EXISTS owner_id UUID REFERENCES users(id) ON DELETE CASCADE',
+        'UPDATE budget_transactions SET owner_id = COALESCE(created_by, user_id) WHERE owner_id IS NULL',
+        'ALTER TABLE budget_transactions ALTER COLUMN owner_id SET NOT NULL',
+        'ALTER TABLE budget_transactions ALTER COLUMN user_id DROP NOT NULL',
+        'CREATE INDEX IF NOT EXISTS idx_budget_transactions_owner_date ON budget_transactions(owner_id, date)',
+
+        'ALTER TABLE budget_limits ADD COLUMN IF NOT EXISTS owner_id UUID REFERENCES users(id) ON DELETE CASCADE',
+        'UPDATE budget_limits SET owner_id = user_id WHERE owner_id IS NULL',
+        'ALTER TABLE budget_limits ALTER COLUMN owner_id SET NOT NULL',
+        'ALTER TABLE budget_limits ALTER COLUMN user_id DROP NOT NULL',
+        'ALTER TABLE budget_limits DROP CONSTRAINT IF EXISTS budget_limits_user_id_category_key',
+        `DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'budget_limits_owner_category_key') THEN
+                ALTER TABLE budget_limits ADD CONSTRAINT budget_limits_owner_category_key UNIQUE (owner_id, category);
+            END IF;
+        END $$`,
+
+        // Allowance history: the latest row on or before a month applies to it.
+        `CREATE TABLE IF NOT EXISTS child_allowances (
+            child_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            effective_from DATE NOT NULL,
+            monthly_amount NUMERIC(12,2) NOT NULL CHECK (monthly_amount >= 0),
+            PRIMARY KEY (child_id, effective_from)
+        )`,
+
+        // Budget groups. UNIQUE(user_id) enforces "at most one group per adult".
+        `CREATE TABLE IF NOT EXISTS budget_groups (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            name TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )`,
+        `CREATE TABLE IF NOT EXISTS budget_group_members (
+            group_id UUID NOT NULL REFERENCES budget_groups(id) ON DELETE CASCADE,
+            user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+            share_entries BOOLEAN NOT NULL DEFAULT FALSE,
+            joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            leaves_at TIMESTAMPTZ,
+            PRIMARY KEY (group_id, user_id)
+        )`,
+
+        // One proposal mechanism for allowance changes and group joins.
+        `CREATE TABLE IF NOT EXISTS budget_proposals (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            kind VARCHAR(10) NOT NULL CHECK (kind IN ('allowance', 'join')),
+            group_id UUID REFERENCES budget_groups(id) ON DELETE CASCADE,
+            subject_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            amount NUMERIC(12,2) CHECK (amount IS NULL OR amount >= 0),
+            proposed_by UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            status VARCHAR(10) NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'approved', 'vetoed', 'withdrawn', 'expired')),
+            expires_at TIMESTAMPTZ NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            decided_at TIMESTAMPTZ
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_budget_proposals_pending
+         ON budget_proposals(kind, subject_id) WHERE status = 'pending'`,
+        `CREATE TABLE IF NOT EXISTS budget_proposal_votes (
+            proposal_id UUID NOT NULL REFERENCES budget_proposals(id) ON DELETE CASCADE,
+            user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            PRIMARY KEY (proposal_id, user_id)
+        )`,
     ];
 
     for (const statement of migrations) {

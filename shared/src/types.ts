@@ -181,6 +181,7 @@ export interface BudgetTransaction {
   description: string | null;
   date: string;
   created_at: string;
+	owner_id: string;
 }
 
 export interface CreateBudgetTransactionInput {
@@ -203,6 +204,7 @@ export interface BudgetSummary {
   expenses: number;
   balance: number;
   byCategory: BudgetCategorySummary[];
+  allowance: number | null;	
 }
 
 export interface Note {
@@ -264,4 +266,38 @@ export interface RewardTransaction {
 export interface Guardianship {
   guardian_id: string;
   child_id: string;
+}
+
+export interface BudgetProposal {
+  id: string;
+  kind: 'allowance' | 'join';
+  subject_id: string;
+  subject_name: string | null;
+  amount: number | null;
+  proposed_by: string;
+  proposed_by_name: string | null;
+  expires_at: string;
+  approved_by: string[];
+}
+
+export interface BudgetGroupMember {
+  user_id: string;
+  name: string;
+  share_entries: boolean;
+  leaves_at: string | null;
+}
+
+export interface BudgetGroupInfo {
+  group: { id: string; name: string | null };
+  membership: { share_entries: boolean; leaves_at: string | null };
+  members: BudgetGroupMember[];
+  pending: BudgetProposal[];
+}
+
+export interface BudgetGroupSummary {
+  month: string;
+  income: number;
+  expenses: number;
+  balance: number;
+  shared_entries: (BudgetTransaction & { owner_name: string })[] | null;
 }
