@@ -41,6 +41,24 @@ export const query = async (text: string, params?: any[]) => {
     }
 };
 
+// Several rows must succeed or fail together
+export const withTransaction = async <T>(
+    fn: (q: (text: string, params?: any[]) => Promise<any>) => Promise<T>
+): Promise<T> => {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const result = await fn((text, params) => client.query(text, params));
+        await client.query('COMMIT');
+        return result;
+    } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+    } finally {
+        client.release();
+    }
+};
+
 export const runMigrations = async () => {
     const migrations = [
         'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"',
@@ -295,6 +313,35 @@ export const runMigrations = async () => {
           'ALTER TABLE notes ADD COLUMN IF NOT EXISTS family_id UUID REFERENCES families(id)',
           'ALTER TABLE notes ADD COLUMN IF NOT EXISTS hidden_from UUID[] NOT NULL DEFAULT \'{}\'',
           `UPDATE notes t SET family_id = u.family_id FROM users u WHERE u.id = t.user_id AND t.family_id IS NULL`,
+
+		// A profile is a person in the house; linked_user_id is their optional login.
+        'ALTER TABLE family_members ADD COLUMN IF NOT EXISTS family_id UUID REFERENCES families(id)',
+        `UPDATE family_members fm SET family_id = u.family_id
+         FROM users u WHERE u.id = fm.user_id AND fm.family_id IS NULL`,
+        'ALTER TABLE family_members ADD COLUMN IF NOT EXISTS linked_user_id UUID UNIQUE REFERENCES users(id) ON DELETE SET NULL',
+        'CREATE INDEX IF NOT EXISTS idx_family_members_family ON family_members(family_id)',
+        // Every existing account gets a linked profile.
+        `INSERT INTO family_members (user_id, family_id, linked_user_id, name, role)
+         SELECT u.id, u.family_id, u.id, u.name, CASE WHEN u.role = 'child' THEN 'Child' ELSE 'Parent' END
+         FROM users u
+         WHERE u.family_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM family_members fm WHERE fm.linked_user_id = u.id)`,
+        // An invite can target an existing profile.
+        'ALTER TABLE family_invites ADD COLUMN IF NOT EXISTS member_id UUID REFERENCES family_members(id) ON DELETE SET NULL',
+        // Module toggles belong to the family, not to whoever registered first.
+        "ALTER TABLE families ADD COLUMN IF NOT EXISTS disabled_modules TEXT NOT NULL DEFAULT '[]'",
+        `UPDATE families f SET disabled_modules = u.disabled_modules
+         FROM users u
+         WHERE u.family_id = f.id AND u.family_owner_id IS NULL AND f.disabled_modules = '[]'`,
+
+         // Rewards are family-scoped.
+         'ALTER TABLE reward_transactions ADD COLUMN IF NOT EXISTS family_id UUID REFERENCES families(id)',
+         `UPDATE reward_transactions rt SET family_id = m.family_id
+          FROM family_members m WHERE m.id = rt.member_id AND rt.family_id IS NULL`,
+         'CREATE INDEX IF NOT EXISTS idx_reward_tx_family ON reward_transactions(family_id)',
+ 
+         // Who completed a task.
+         'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_by UUID REFERENCES users(id) ON DELETE SET NULL',
     ];
 
     for (const statement of migrations) {
