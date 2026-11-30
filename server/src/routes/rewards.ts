@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { query } from '../db';
 import { authMiddleware, requireParent, AuthRequest } from '../middleware/auth';
 import { awardTaskPoints, isUuid } from '../lib/rewards';
+import { visibilitySql } from '../lib/visibility';
 
 const router = Router();
 router.use(authMiddleware);
@@ -21,7 +22,7 @@ const cleanNote = (value: unknown): string | null => {
 
 const memberBelongsToFamily = async (memberId: unknown, familyId: string | undefined) => {
     if (!isUuid(memberId)) return false;
-    const result = await query('SELECT id FROM family_members WHERE id = $1 AND user_id = $2', [memberId, familyId]);
+    const result = await query('SELECT id FROM family_members WHERE id = $1 AND family_id = $2', [memberId, familyId]);
     return result.rows.length > 0;
 };
 
@@ -35,18 +36,18 @@ router.get('/summary', async (req: AuthRequest, res) => {
                     COALESCE(-SUM(t.points) FILTER (WHERE t.points < 0), 0)::int AS redeemed
              FROM family_members m
              LEFT JOIN reward_transactions t ON t.member_id = m.id
-             WHERE m.user_id = $1
+             WHERE m.family_id = $1
              GROUP BY m.id
              ORDER BY m.name ASC`,
-            [req.userId]
+            [req.familyId]
         );
         const pending = await query(
             `SELECT t.id, t.title, t.points, t.assigned_to, m.name AS member_name
              FROM tasks t
              LEFT JOIN family_members m ON m.id = t.assigned_to
-             WHERE t.user_id = $1 AND t.pending_approval = TRUE
+             WHERE ${visibilitySql('t', 1, 2)} AND t.pending_approval = TRUE
              ORDER BY t.created_at DESC`,
-            [req.userId]
+            [req.familyId, req.actualUserId]
         );
         res.json({ success: true, data: { members: members.rows, pending: pending.rows } });
     } catch (error) {
@@ -61,7 +62,7 @@ router.get('/transactions', async (req: AuthRequest, res) => {
         if (memberId !== undefined && !isUuid(memberId)) {
             return res.status(400).json({ success: false, error: 'Invalid member' });
         }
-        const params: unknown[] = [req.userId];
+        const params: unknown[] = [req.familyId];
         let filter = '';
         if (memberId) {
             params.push(memberId);
@@ -71,7 +72,7 @@ router.get('/transactions', async (req: AuthRequest, res) => {
             `SELECT rt.id, rt.member_id, m.name AS member_name, rt.task_id, rt.points, rt.type, rt.note, rt.created_at
              FROM reward_transactions rt
              JOIN family_members m ON m.id = rt.member_id
-             WHERE rt.user_id = $1 ${filter}
+             WHERE m.family_id = $1 ${filter}
              ORDER BY rt.created_at DESC
              LIMIT 50`,
             params
@@ -92,9 +93,9 @@ router.post('/approve/:taskId', requireParent, async (req: AuthRequest, res) => 
         const result = await query(
             `UPDATE tasks
              SET is_completed = TRUE, completed_at = NOW(), pending_approval = FALSE
-             WHERE id = $1 AND user_id = $2 AND pending_approval = TRUE
+             WHERE id = $1 AND family_id = $2 AND pending_approval = TRUE
              RETURNING *`,
-            [req.params.taskId, req.userId]
+            [req.params.taskId, req.familyId]
         );
         if (result.rows.length === 0) {
             return res.status(404).json({ success: false, error: 'No pending task found' });
@@ -115,9 +116,9 @@ router.post('/reject/:taskId', requireParent, async (req: AuthRequest, res) => {
         }
         const result = await query(
             `UPDATE tasks SET pending_approval = FALSE
-             WHERE id = $1 AND user_id = $2 AND pending_approval = TRUE
+             WHERE id = $1 AND family_id = $2 AND pending_approval = TRUE
              RETURNING id`,
-            [req.params.taskId, req.userId]
+            [req.params.taskId, req.familyId]
         );
         if (result.rows.length === 0) {
             return res.status(404).json({ success: false, error: 'No pending task found' });
@@ -142,12 +143,11 @@ router.post('/redeem', requireParent, async (req: AuthRequest, res) => {
         }
         // One statement checks the balance and inserts, so two quick requests cannot overspend.
         const result = await query(
-            `INSERT INTO reward_transactions (user_id, member_id, points, type, note)
-             SELECT $1, $2, $3, 'redeemed', $4
+            `INSERT INTO reward_transactions (user_id, family_id, member_id, points, type, note)
+             SELECT $1, $2, $3, $4, 'redeemed', $5
              WHERE (SELECT COALESCE(SUM(points), 0) FROM reward_transactions
-                    WHERE user_id = $1 AND member_id = $2) >= $5
-             RETURNING *`,
-            [req.userId, member_id, -amount, cleanNote(note), amount]
+             WHERE member_id = $3) >= $6 RETURNING *`,
+            [req.actualUserId, req.familyId, member_id, -amount, cleanNote(note), amount]
         );
         if (result.rows.length === 0) {
             return res.status(400).json({ success: false, error: 'Not enough points' });
@@ -171,9 +171,9 @@ router.post('/adjust', requireParent, async (req: AuthRequest, res) => {
             return res.status(404).json({ success: false, error: 'Family member not found' });
         }
         const result = await query(
-            `INSERT INTO reward_transactions (user_id, member_id, points, type, note)
-             VALUES ($1, $2, $3, 'adjusted', $4) RETURNING *`,
-            [req.userId, member_id, amount, cleanNote(note)]
+            `INSERT INTO reward_transactions (user_id, family_id, member_id, points, type, note)
+             VALUES ($1, $2, $3, $4, 'adjusted', $5) RETURNING *`,
+            [req.actualUserId, req.familyId, member_id, amount, cleanNote(note)]
         );
         res.json({ success: true, data: result.rows[0] });
     } catch (error) {

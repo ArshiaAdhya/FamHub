@@ -25,6 +25,8 @@ export function TasksPage() {
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [onlyMine, setOnlyMine] = useState(false)
+  const visibleTasks = onlyMine ? tasks.filter((t) => t.assigned_to === user?.profile_id) : tasks
 
   const memberName = (id: string | null) => members.find((m) => m.id === id)?.name
 
@@ -81,6 +83,12 @@ export function TasksPage() {
         <h1 className="text-2xl font-semibold">Tasks</h1>
         <Button onClick={() => setOpen(true)}>New task</Button>
       </div>
+      {user?.profile_id && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={onlyMine} onChange={(e) => setOnlyMine(e.target.checked)} />
+          Assigned to me
+        </label>
+      )}
 
       {loading && <p className="text-sm text-muted">Loading tasks…</p>}
       {error && <p className="text-sm text-danger">{error}</p>}
@@ -93,7 +101,7 @@ export function TasksPage() {
       )}
 
       <ul className="space-y-2">
-        {tasks.map((task) => (
+        {visibleTasks.map((task) => (
           <li key={task.id}>
             <Card className="flex items-center justify-between p-3">
               <label className="flex flex-1 flex-wrap items-center gap-3">
@@ -108,8 +116,11 @@ export function TasksPage() {
                   <span className="rounded-lg bg-brand/10 px-2 py-0.5 text-xs text-brand">{task.priority}</span>
                 )}
                 {task.points > 0 && (
-                  <span className="rounded-lg bg-brand/10 px-2 py-0.5 text-xs text-brand">
-                    {task.points} pts{memberName(task.assigned_to) ? ` · ${memberName(task.assigned_to)}` : ''}
+                  <span className="rounded-lg bg-brand/10 px-2 py-0.5 text-xs text-brand">{task.points} pts</span>
+                )}
+                {task.assigned_to && memberName(task.assigned_to) && (
+                  <span className="rounded-lg border border-line px-2 py-0.5 text-xs text-muted">
+                    {task.assigned_to === user?.profile_id ? 'You' : memberName(task.assigned_to)}
                   </span>
                 )}
                 {task.pending_approval && (

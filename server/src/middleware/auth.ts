@@ -39,49 +39,25 @@ export const generateToken = (userId: string, familyId?: string): string => {
 };
 
 /**
- * Authoritative (DB-backed) check: is the logged-in account a parent or the
- * family owner? Used by routes that change behaviour for child accounts
+ * Authoritative (DB-backed) check: is the logged-in account a parent?
+ * Used by routes that change behaviour for child accounts
  * without rejecting the request outright (e.g. task completion → approval).
  */
 export const isParentAccount = async (actualUserId: string | undefined): Promise<boolean> => {
-    const result = await query(
-        'SELECT role, (family_owner_id IS NULL) AS is_owner FROM users WHERE id = $1',
-        [actualUserId]
-    );
-    const row = result.rows[0] as { role?: string;} | undefined;
-    if (!row) return false;
-    return row.role !== 'child';
+    const result = await query('SELECT role FROM users WHERE id = $1', [actualUserId]);
+    const row = result.rows[0] as { role?: string } | undefined;
+    return !!row && row.role !== 'child';
 };
 
 /**
- * Restrict a route to "parent" (or owner) accounts. Accounts with the "child"
+ * Restrict a route to "parent" accounts. Accounts with the "child"
  * role get read-only access and are rejected on write operations guarded by this.
  * Must run after authMiddleware.
  */
 export const requireParent = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
-        const result = await query(
-            'SELECT role, (family_owner_id IS NULL) AS is_owner FROM users WHERE id = $1',
-            [req.actualUserId]
-        );
-        const row = result.rows[0] as { role?: string; is_owner?: boolean } | undefined;
-
-        if (!row) {
-            return res.status(401).json({ success: false, error: 'Invalid token' });
-        }
-
-        if (row.is_owner) {
-            return next();
-        }
-
-        if (row.role === 'child') {
-            return res.status(403).json({
-                success: false,
-                error: 'This action is restricted to parents.',
-            });
-        }
-
-        return next();
+    	if (await isParentAccount(req.actualUserId)) return next();
+        return res.status(403).json({ success: false, error: 'This action is restricted to adults.' });
     } catch {
         return res.status(500).json({ success: false, error: 'Internal server error' });
     }

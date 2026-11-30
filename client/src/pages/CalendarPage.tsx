@@ -20,6 +20,7 @@ import { useAppointments } from '../hooks/useAppointments'
 import { useAuth } from '../contexts/AuthContext'
 import { useFamilyAccounts } from '../hooks/useFamilyAccounts'
 import { HideFromPicker } from '../components/common/HideFromPicker'
+import { useFamily } from '../hooks/useFamily'
 
 const emptyForm = {
   title: '',
@@ -29,6 +30,7 @@ const emptyForm = {
   end_time: '',
   color: '#3b82f6',
   reminder_minutes: '',
+  member_id: '',
 }
 
 const WEEKDAY_NAMES = Array.from({ length: 7 }, (_, i) => i)
@@ -40,6 +42,7 @@ export function CalendarPage() {
   const [form, setForm] = useState(emptyForm)
   const { user } = useAuth()
   const { accounts } = useFamilyAccounts()
+  const { members } = useFamily()
   const [hiddenFrom, setHiddenFrom] = useState<string[]>([])
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -75,7 +78,8 @@ export function CalendarPage() {
         color: form.color,
         reminder_minutes: form.reminder_minutes === '' ? null : Number(form.reminder_minutes),
         hidden_from: hiddenFrom,
-      })
+        member_id: form.member_id || null,
+	  })
       setForm(emptyForm)
       setOpen(false)
       setHiddenFrom([])
@@ -128,9 +132,12 @@ export function CalendarPage() {
                     className="flex items-center justify-between gap-1 rounded px-1 py-0.5"
                     style={{ borderLeft: `3px solid ${appointment.color}` }}
                   >
-                    <span className="truncate">
-                      {format(parseISO(appointment.start_time), 'HH:mm')} {appointment.title}
-                    </span>
+	                <span className="truncate">
+	                  {format(parseISO(appointment.start_time), 'HH:mm')} {appointment.title}
+	                  {appointment.member_id && (
+	                    <span className="text-muted"> · {members.find((m) => m.id === appointment.member_id)?.name}</span>
+	                  )}
+                 	</span>
                     <button
                       type="button"
                       onClick={() => void deleteAppointment(appointment.id)}
@@ -185,7 +192,20 @@ export function CalendarPage() {
             onChange={(e) => setForm({ ...form, description: e.target.value })}
           />
 
-          <div className="grid grid-cols-2 gap-3">
+		<div className="grid grid-cols-2 gap-3">
+		  	<label className="flex flex-col gap-1.5">
+	            <span className="text-sm font-medium">Who is it for?</span>
+	            <select
+	              value={form.member_id}
+	              onChange={(e) => setForm({ ...form, member_id: e.target.value })}
+	              className="h-10 rounded-lg border border-line bg-surface px-3 text-sm focus-visible:outline-2 focus-visible:outline-brand"
+	            >
+	              <option value="">Everyone</option>
+	              {members.map((m) => (
+	                <option key={m.id} value={m.id}>{m.name}</option>
+	              ))}
+	            </select>
+			</label>
             <label className="flex flex-col gap-1.5">
               <span className="text-sm font-medium">Reminder</span>
               <select

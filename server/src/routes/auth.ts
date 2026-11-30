@@ -2,33 +2,33 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import rateLimit from 'express-rate-limit';
-import { query } from '../db';
+import { query, withTransaction } from '../db';
 import { authMiddleware, AuthRequest, generateToken } from '../middleware/auth';
 import { normalizeEmail } from '../lib/normalize';
 import { isMailEnabled, sendPasswordResetEmail } from '../lib/mailer';
 import { resolveAppBaseUrl } from '../lib/appUrl';
 import { parseDisabledModules } from './userSettings';
-import { get } from 'node:https';
-import { getDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { getGuardianIds } from '../lib/guardianship';
 
 const router = Router();
 
 const getFamilyDisabledModules = async (familyId: string | undefined, fallbackUserId: string | undefined): Promise<string[]> => {
     const result = familyId
-        ? await query(
-              'SELECT disabled_modules FROM users WHERE family_id = $1 ORDER BY (family_owner_id IS NULL) DESC, created_at ASC LIMIT 1',
-              [familyId]
-          )
+        ? await query('SELECT disabled_modules FROM families WHERE id = $1', [familyId])
         : await query('SELECT disabled_modules FROM users WHERE id = $1', [fallbackUserId]);
     return parseDisabledModules(result.rows[0]?.disabled_modules);
+};
+
+const getProfileId = async (userId: string | undefined): Promise<string | null> => {
+    const result = await query('SELECT id FROM family_members WHERE linked_user_id = $1', [userId]);
+    return result.rows[0]?.id ?? null;
 };
 
 router.get('/me', authMiddleware, async (req: AuthRequest, res) => {
     try {
         // Use actualUserId so members see their own profile, not the owner's
         const result = await query(
-            'SELECT id, email, name, role, currency, language, week_start_day, avatar_url, (family_owner_id IS NULL) AS is_owner FROM users WHERE id = $1',
+            'SELECT id, email, name, role, currency, language, week_start_day, avatar_url FROM users WHERE id = $1',
             [req.actualUserId]
         );
         if (result.rows.length === 0) {
@@ -36,10 +36,11 @@ router.get('/me', authMiddleware, async (req: AuthRequest, res) => {
         }
 
         // disabled_modules is family-wide: always read it from the owner's row.
-        const ownerModules = await query('SELECT disabled_modules FROM users WHERE id = $1', [req.userId]);
         const disabled_modules = await getFamilyDisabledModules(req.familyId, req.actualUserId);
         const guardian_ids = await getGuardianIds(req.actualUserId!);
-        return res.json({ success: true, data: { user: { ...result.rows[0], disabled_modules, guardian_ids } } });
+        const profile_id = await getProfileId(req.actualUserId);
+
+        return res.json({ success: true, data: { user: { ...result.rows[0], disabled_modules, guardian_ids, profile_id } } });
     } catch (error) {
         console.error('Get current user error:', error);
         return res.status(500).json({ success: false, error: 'Internal server error' });
@@ -91,10 +92,10 @@ router.post('/register', async (req, res) => {
         // A new account joins an existing family ONLY via an explicit, valid invite token.
         // Validate the invite BEFORE creating the account so an invalid token never leaves an orphan user.
         // Without a token the user becomes their own family owner (standalone account).
-        let invite: { id: string; owner_id: string; role: string } | null = null;
+		let invite: { id: string; owner_id: string; role: string; member_id: string | null } | null = null;
         if (hasInvite) {
             const inviteResult = await query(
-                `SELECT id, owner_id, invitee_email, role FROM family_invites
+                `SELECT id, owner_id, invitee_email, role, member_id FROM family_invites
                  WHERE token = $1 AND status = 'pending' AND expires_at > NOW()`,
                 [inviteToken]
             );
@@ -102,14 +103,21 @@ router.post('/register', async (req, res) => {
                 return res.status(400).json({ success: false, error: 'Invalid or expired invitation' });
             }
 
-            const row = inviteResult.rows[0] as { id: string; owner_id: string; invitee_email: string | null; role: string | null };
+			const row = inviteResult.rows[0] as { id: string; owner_id: string; invitee_email: string | null; role: string | null; member_id: string | null };
 
             // If the invite targets a specific email, enforce it matches the registering account.
             if (row.invitee_email && normalizeEmail(row.invitee_email) !== normalizedEmail) {
                 return res.status(403).json({ success: false, error: 'This invitation is reserved for a different email address' });
+			}
+
+			if (row.member_id) {
+                const target = await query('SELECT linked_user_id FROM family_members WHERE id = $1', [row.member_id]);
+                if (!target.rows[0] || target.rows[0].linked_user_id) {
+                    return res.status(400).json({ success: false, error: 'This invitation is no longer valid' });
+                }
             }
 
-            invite = { id: row.id, owner_id: row.owner_id, role: row.role === 'child' ? 'child' : 'parent' };
+            invite = { id: row.id, owner_id: row.owner_id, role: row.role === 'child' ? 'child' : 'parent', member_id: row.member_id };
         }
 
         // The account role is NEVER taken from the client: an invited member gets the
@@ -120,45 +128,66 @@ router.post('/register', async (req, res) => {
         const password_hash = await bcrypt.hash(password, 12);
 
         // Create user
-        const result = await query(
-            `WITH new_family AS (INSERT INTO families DEFAULT VALUES RETURNING id)
-             INSERT INTO users (email, password_hash, name, role, family_id)
-             SELECT $1, $2, $3, $4, id FROM new_family
-             RETURNING id, email, name, role, currency, language, week_start_day, avatar_url, family_id`,
-            [normalizedEmail, password_hash, cleanedName, cleanedRole]
-        );
+        const user = await withTransaction(async (q) => {
+            // Invitees join the inviter's family; everyone else starts a new one.
+            let newFamilyId: string;
+            if (invite) {
+                const inviter = await q('SELECT family_id FROM users WHERE id = $1', [invite.owner_id]);
+                newFamilyId = inviter.rows[0].family_id;
+            } else {
+                newFamilyId = (await q('INSERT INTO families DEFAULT VALUES RETURNING id')).rows[0].id;
+            }
 
-        const user = result.rows[0];
-        // was: let ownerId: string = user.id; ... if (invite) { ownerId = invite.owner_id; ...
-        let familyId: string = user.family_id;
-        if (invite) {
-            const inviterFamily = await query('SELECT family_id FROM users WHERE id = $1', [invite.owner_id]);
-            familyId = inviterFamily.rows[0].family_id;
-            await query('UPDATE users SET family_owner_id = $1, family_id = $2 WHERE id = $3', [invite.owner_id, familyId, user.id]);
-            await query("UPDATE family_invites SET status = 'accepted' WHERE id = $1", [invite.id]);
-            if (invite.role === 'child') {
-                await query(
-                    'INSERT INTO guardianships (guardian_id, child_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-                    [invite.owner_id, user.id]
+            const created = await q(
+                `INSERT INTO users (email, password_hash, name, role, family_id)
+                    VALUES ($1, $2, $3, $4, $5)
+                    RETURNING id, email, name, role, currency, language, week_start_day, avatar_url, family_id`,
+                [normalizedEmail, password_hash, cleanedName, cleanedRole, newFamilyId]
+            );
+            const newUser = created.rows[0];
+
+            // Every account is a person: attach it to the profile the invite was
+            // issued for, or create one.
+            if (invite?.member_id) {
+                const linked = await q(
+                    `UPDATE family_members SET linked_user_id = $1, updated_at = NOW()
+                        WHERE id = $2 AND family_id = $3 AND linked_user_id IS NULL RETURNING id`,
+                    [newUser.id, invite.member_id, newFamilyId]
+                );
+                if (!linked.rows[0]) throw new Error('Invitation target is no longer available');
+            } else {
+                await q(
+                    `INSERT INTO family_members (user_id, family_id, linked_user_id, name, role)
+                        VALUES ($1, $2, $1, $3, $4)`,
+                    [newUser.id, newFamilyId, cleanedName, cleanedRole === 'child' ? 'Child' : 'Parent']
                 );
             }
-        }
+
+            if (invite) {
+                await q("UPDATE family_invites SET status = 'accepted' WHERE id = $1", [invite.id]);
+                if (invite.role === 'child') {
+                    await q(
+                        'INSERT INTO guardianships (guardian_id, child_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+                        [invite.owner_id, newUser.id]
+                    );
+                }
+            }
+            return newUser;
+        });
+
+        const familyId: string = user.family_id;
         const token = generateToken(user.id, familyId);
-        const isOwner = !user.family_owner_id; // kept only for the response shape; not used for authority
-
-        // disabled_modules is family-wide: a brand-new owner has none; an invited
-        // member inherits the owner's current setting.
-        let disabled_modules: string[] = isOwner
-            ? []
-            : await getFamilyDisabledModules(familyId, user.id);
-        if (!isOwner) {
-            const ownerModules = await query('SELECT disabled_modules FROM users WHERE id = $1', [familyId]);
-            disabled_modules = parseDisabledModules(ownerModules.rows[0]?.disabled_modules);
-        }
-
+        const disabled_modules = await getFamilyDisabledModules(familyId, user.id);
         const guardian_ids = await getGuardianIds(user.id);
+        const profile_id = await getProfileId(user.id);
 
-        res.json({ success: true, data: { user: { ...user, is_owner: isOwner, role: user.role, currency: user.currency || 'INR', disabled_modules, guardian_ids }, token } });
+        res.json({
+            success: true,
+            data: {
+                user: { ...user, currency: user.currency || 'INR', disabled_modules, guardian_ids, profile_id },
+                token,
+            },
+        });
     } catch (error) {
         console.error('Register error:', error);
         res.status(500).json({ success: false, error: 'Internal server error' });
@@ -193,19 +222,21 @@ router.post('/login', async (req, res) => {
         // Include family Id in JWT so all data queries use the correct user scope
         const familyId: string = user.family_id;
         const token = generateToken(user.id, familyId);
-        const isOwner = !user.family_owner_id;
+        const disabled_modules = await getFamilyDisabledModules(familyId, user.id);
+        const guardian_ids = await getGuardianIds(user.id);
+        const profile_id = await getProfileId(user.id);
 
-        // disabled_modules is family-wide: read it from the owner's row (own row if owner).
-        const disabled_modules = isOwner
-            ? parseDisabledModules(user.disabled_modules)
-            : await getFamilyDisabledModules(familyId, user.id);
-        const guardian_ids = await getGuardianIds(user.Id);
         res.json({
             success: true,
             data: {
-                user: { id: user.id, email: user.email, name: user.name, role: user.role, is_owner: isOwner, currency: user.currency || 'INR', language: user.language || 'en', week_start_day: user.week_start_day ?? null, avatar_url: user.avatar_url ?? null, disabled_modules, guardian_ids },
-                token
-            }
+                user: {
+                    id: user.id, email: user.email, name: user.name, role: user.role,
+                    currency: user.currency || 'INR', language: user.language || 'en',
+                    week_start_day: user.week_start_day ?? null, avatar_url: user.avatar_url ?? null,
+                    disabled_modules, guardian_ids, profile_id,
+                },
+                token,
+            },
         });
     } catch (error) {
         console.error('Login error:', error);
@@ -332,7 +363,7 @@ router.post('/password/reset', passwordResetRateLimiter, async (req, res) => {
 router.post('/refresh', authMiddleware, async (req: AuthRequest, res) => {
     try {
         const result = await query(
-            'SELECT id, email, name, role, currency, language, week_start_day, avatar_url, disabled_modules, family_owner_id FROM users WHERE id = $1',
+            'SELECT id, email, name, role, currency, language, week_start_day, avatar_url, family_id FROM users WHERE id = $1',
             [req.actualUserId]
         );
         if (result.rows.length === 0) {
@@ -342,19 +373,22 @@ router.post('/refresh', authMiddleware, async (req: AuthRequest, res) => {
         const user = result.rows[0];
         const familyId: string = user.family_id;
         const token = generateToken(user.id, familyId);
-        const isOwner = !user.family_owner_id;
 
-        const disabled_modules = isOwner
-            ? parseDisabledModules(user.disabled_modules)
-          : await getFamilyDisabledModules(familyId, user.id);
+        const disabled_modules = await getFamilyDisabledModules(familyId, user.id);
 
-        const guardian_ids = await getGuardianIds(user.id);
+		const guardian_ids = await getGuardianIds(user.id);
+        const profile_id = await getProfileId(user.id);
 
         return res.json({
             success: true,
             data: {
                 token,
-                user: { id: user.id, email: user.email, name: user.name, role: user.role, is_owner: isOwner, currency: user.currency || 'INR', language: user.language || 'en', week_start_day: user.week_start_day ?? null, avatar_url: user.avatar_url ?? null, disabled_modules, guardian_ids },
+                user: {
+                    id: user.id, email: user.email, name: user.name, role: user.role,
+                    currency: user.currency || 'INR', language: user.language || 'en',
+                    week_start_day: user.week_start_day ?? null, avatar_url: user.avatar_url ?? null,
+                    disabled_modules, guardian_ids, profile_id,
+                },
             },
         });
     } catch (error) {
@@ -448,9 +482,12 @@ router.put('/profile', authMiddleware, async (req: AuthRequest, res) => {
 // the current user is the one creating/editing an item.
 router.get('/family-accounts', authMiddleware, async (req: AuthRequest, res) => {
     try {
-        const result = await query(
-            `SELECT id, name, email, role, (family_owner_id IS NULL) AS is_owner
-             FROM users WHERE family_id = $1 ORDER BY name ASC`,
+    	const result = await query(
+            `SELECT u.id, u.name, u.email, u.role, fm.id AS profile_id
+                FROM users u
+                LEFT JOIN family_members fm ON fm.linked_user_id = u.id
+                WHERE u.family_id = $1
+                ORDER BY u.name ASC`,
             [req.familyId]
         );
         const accounts = await Promise.all(
@@ -459,7 +496,7 @@ router.get('/family-accounts', authMiddleware, async (req: AuthRequest, res) => 
                 name: row.name,
                 email: row.email,
                 role: row.role,
-                is_owner: row.is_owner,
+                profile_id: row.profile_id ?? null,
                 guardian_ids: await getGuardianIds(row.id),
             }))
         );

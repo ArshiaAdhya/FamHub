@@ -10,7 +10,7 @@ interface User {
     id: string;
     email: string;
     name: string;
-    is_owner?: boolean;
+    profile_id?: string | null;
     role?: string;
     currency?: string;
     avatar_url?: string | null;

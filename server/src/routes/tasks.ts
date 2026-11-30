@@ -106,8 +106,10 @@ router.put('/:id', async (req: AuthRequest, res) => {
           req.body.hidden_from === undefined;
 
         const isChildCompletingTask = isCompletionOnly && !(await isParentAccount(req.actualUserId));
-
-        if (!canManage && !isChildCompletingTask) {
+        const actorProfile = await query('SELECT id FROM family_members WHERE linked_user_id = $1', [req.actualUserId]);
+        const isAssignee = existing.assigned_to != null && actorProfile.rows[0]?.id === existing.assigned_to;
+        
+        if (!canManage && !isChildCompletingTask && !(isCompletionOnly && isAssignee)) {
             return res.status(403).json({ success: false, error: 'Only the creator or their guardian can edit this task' });
         }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { CreateFamilyMemberInput, FamilyMember, UpdateFamilyMemberInput } from '@famhub/shared'
+import type { CreateFamilyMemberInput, FamilyMember, UpdateFamilyMemberInput, MemberInviteLink } from '@famhub/shared'
 import { api } from '../lib/api'
 
 interface ApiEnvelope<T> {
@@ -61,5 +61,33 @@ export function useFamily() {
     throw new Error(response.error || 'Failed to delete family member')
   }, [])
 
-  return { members, loading, error, refetch: fetchMembers, createMember, updateMember, deleteMember }
+  const createInvite = useCallback(async (id: string, accountType: 'adult' | 'child') => {
+    const response = await api.post<ApiEnvelope<MemberInviteLink>>(`/api/family/${id}/invite`, {
+      account_type: accountType,
+    })
+    if (response.success && response.data) return response.data
+    throw new Error(response.error || 'Could not create invite')
+  }, [])
+
+  const inviteNew = useCallback(async (accountType: 'adult' | 'child') => {
+    const response = await api.post<ApiEnvelope<MemberInviteLink>>('/api/family/invite', { account_type: accountType })
+    if (response.success && response.data) return response.data
+    throw new Error(response.error || 'Could not create invite')
+  }, [])
+
+  const linkAccount = useCallback(
+    async (id: string, userId: string) => {
+      const response = await api.post<ApiEnvelope<null>>(`/api/family/${id}/link-account`, { user_id: userId })
+      if (!response.success) throw new Error(response.error || 'Could not link account')
+      await fetchMembers()
+    },
+    [fetchMembers]
+  )
+
+  const addGuardian = useCallback(async (id: string, userId: string) => {
+    const response = await api.post<ApiEnvelope<null>>(`/api/family/${id}/guardians`, { user_id: userId })
+    if (!response.success) throw new Error(response.error || 'Could not add guardian')
+  }, [])
+
+  return { members, loading, error, refetch: fetchMembers, createMember, updateMember, deleteMember, createInvite, inviteNew, linkAccount, addGuardian  }
 }

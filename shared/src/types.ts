@@ -7,7 +7,7 @@ export interface User {
   email: string;
   name: string;
   role: UserRole;
-  is_owner: boolean;
+  profile_id: string | null;
   currency: string;
   language: string;
   week_start_day: number | null;
@@ -26,9 +26,14 @@ export interface FamilyAccount {
   name: string;
   email: string;
   role: UserRole;
-  is_owner: boolean;
+  profile_id: string | null;
   guardian_ids: string[];
 }
+export interface MemberInviteLink {
+  link: string;
+  expires_at: string;
+}
+
 export interface FamilyMember {
   id: string;
   name: string;
@@ -42,6 +47,8 @@ export interface FamilyMember {
   notes: string | null;
   avatar_url: string | null;
   created_at: string;
+  linked_user_id: string | null;
+  has_login: boolean;
   updated_at: string;
 }
 
@@ -174,6 +181,7 @@ export interface BudgetTransaction {
   description: string | null;
   date: string;
   created_at: string;
+	owner_id: string;
 }
 
 export interface CreateBudgetTransactionInput {
@@ -196,6 +204,7 @@ export interface BudgetSummary {
   expenses: number;
   balance: number;
   byCategory: BudgetCategorySummary[];
+  allowance: number | null;	
 }
 
 export interface Note {
@@ -257,4 +266,38 @@ export interface RewardTransaction {
 export interface Guardianship {
   guardian_id: string;
   child_id: string;
+}
+
+export interface BudgetProposal {
+  id: string;
+  kind: 'allowance' | 'join';
+  subject_id: string;
+  subject_name: string | null;
+  amount: number | null;
+  proposed_by: string;
+  proposed_by_name: string | null;
+  expires_at: string;
+  approved_by: string[];
+}
+
+export interface BudgetGroupMember {
+  user_id: string;
+  name: string;
+  share_entries: boolean;
+  leaves_at: string | null;
+}
+
+export interface BudgetGroupInfo {
+  group: { id: string; name: string | null };
+  membership: { share_entries: boolean; leaves_at: string | null };
+  members: BudgetGroupMember[];
+  pending: BudgetProposal[];
+}
+
+export interface BudgetGroupSummary {
+  month: string;
+  income: number;
+  expenses: number;
+  balance: number;
+  shared_entries: (BudgetTransaction & { owner_name: string })[] | null;
 }

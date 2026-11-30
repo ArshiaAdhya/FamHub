@@ -24,7 +24,7 @@ export const checkRewardFields = async (
 ): Promise<string | null> => {
     if (assignedTo) {
         if (!isUuid(assignedTo)) return 'Invalid family member';
-        const member = await query('SELECT id FROM family_members WHERE id = $1 AND user_id = $2', [
+        const member = await query('SELECT id FROM family_members WHERE id = $1 AND family_id = $2', [
             assignedTo,
             familyId,
         ]);
@@ -37,17 +37,18 @@ export const checkRewardFields = async (
 /** Give the assigned member the task's points. Safe to call twice: a task pays out once. */
 export const awardTaskPoints = async (task: {
     id: string;
-    user_id: string;
+	user_id: string;
+	family_id: string;
     title: string;
     points: number;
     assigned_to: string | null;
 }) => {
     if (!task.assigned_to || !(task.points > 0)) return;
     await query(
-        `INSERT INTO reward_transactions (user_id, member_id, task_id, points, type, note)
-         VALUES ($1, $2, $3, $4, 'earned', $5)
+        `INSERT INTO reward_transactions (user_id, family_id, member_id, task_id, points, type, note)
+         VALUES ($1, $2, $3, $4, $5, 'earned', $6)
          ON CONFLICT (task_id) WHERE type = 'earned' DO NOTHING`,
-        [task.user_id, task.assigned_to, task.id, task.points, `Completed: ${task.title}`]
+        [task.user_id, task.family_id, task.assigned_to, task.id, task.points, `Completed: ${task.title}`]
     );
 };
 
