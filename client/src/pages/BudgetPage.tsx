@@ -18,7 +18,7 @@ function today() {
 
 export function BudgetPage() {
   const { user } = useAuth()
-  const canEdit = Boolean(user?.is_owner) || user?.role !== 'child'
+  const canEdit = user?.role !== 'child'
   const currency = user?.currency ?? 'INR'
   const money = useMemo(() => new Intl.NumberFormat(undefined, { style: 'currency', currency }), [currency])
 

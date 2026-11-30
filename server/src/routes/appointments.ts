@@ -3,6 +3,7 @@ import { query } from "../db";
 import { authMiddleware, AuthRequest } from "../middleware/auth";
 import { visibilitySql, sanitizeHiddenFrom } from "../lib/visibility";
 import { REMINDER_OPTIONS } from "@famhub/shared";
+import { isUuid } from "../lib/rewards";
 
 const router = Router();
 router.use(authMiddleware);
@@ -47,6 +48,13 @@ const parseBody = (body: any) => {
   };
 };
 
+const memberInFamily = async (memberId: string | null, familyId?: string) => {
+  if (memberId === null) return true;
+  if (!isUuid(memberId)) return false;
+  const found = await query('SELECT 1 FROM family_members WHERE id = $1 AND family_id = $2', [memberId, familyId]);
+  return found.rows.length > 0;
+};
+
 router.get("/", async (req: AuthRequest, res, next) => {
   try {
     const { from, to } = req.query as { from?: string; to?: string };
@@ -67,7 +75,10 @@ router.post("/", async (req: AuthRequest, res, next) => {
   try {
     const parsed = parseBody(req.body);
     if ("error" in parsed) return res.status(400).json({ error: parsed.error });
-    const v = parsed.value;
+	const v = parsed.value;
+	if (!(await memberInFamily(v.member_id, req.familyId))) {
+      	return res.status(400).json({ error: "invalid member" });
+    }
     const cleanedHiddenFrom = Array.isArray(req.body.hidden_from)
       ? await sanitizeHiddenFrom(query, req.actualUserId!, req.body.hidden_from)
       : [];
@@ -89,7 +100,9 @@ router.put("/:id", async (req: AuthRequest, res, next) => {
     const parsed = parseBody(req.body);
     if ("error" in parsed) return res.status(400).json({ error: parsed.error });
     const v = parsed.value;
-
+    if (!(await memberInFamily(v.member_id, req.familyId))) {
+          return res.status(400).json({ error: "invalid member" });
+    }
     const existing = await query(
       `SELECT created_by, hidden_from FROM appointments WHERE id = $1 AND ${visibilitySql('appointments', 2, 3)}`,
       [req.params.id, req.familyId, req.actualUserId]
