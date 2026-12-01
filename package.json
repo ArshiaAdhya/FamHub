@@ -21,8 +21,5 @@
   },
   "engines": {
     "node": ">=20.0.0"
-  },
-  "dependencies": {
-    "date-fns": "^4.4.0"
   }
 }
