@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+**/*.log
+.vscode
+.github
+**/.DS_Store
+Dockerfile*
+docker-compose*.yml
